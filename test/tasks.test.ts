@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PNG } from 'pngjs';
-import puppeteer from 'puppeteer';
+import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { createApp } from '../src/app.ts';
 
@@ -42,7 +42,7 @@ async function readPdfText(response: Response) {
       const { items } = await page.getTextContent();
       pages.push(items.flatMap((item) => 'str' in item ? [item.str] : []).join(' '));
     }
-    return pages.join(' ');
+    return pages.join('\f');
   } finally {
     await loading.destroy();
   }
@@ -203,11 +203,28 @@ test('exports an empty PDF and rejects invalid export parameters', {
   }
 });
 
-test('returns a JSON error when the PDF browser cannot launch', async (t) => {
-  t.mock.method(puppeteer, 'launch', async () => {
-    throw new Error('Browser failed to launch');
+test('preserves Unicode and long descriptions across PDF pages', async (t) => {
+  const request = await startApi(t);
+  const lines = Array.from({ length: 90 }, (_, index) => `Entry ${100 + index} — café`);
+  const task = await request('/tasks', json('POST', {
+    title: 'Café — Αθήνα — Київ', description: lines.join('\n'),
+  }));
+  assert.equal(task.status, 201);
+
+  const report = await readPdfText(await request('/tasks/export/pdf'));
+  const pages = report.split('\f');
+  assert.ok(pages.length > 1);
+  assert.match(report, /Café — Αθήνα — Київ/);
+  for (const page of pages) assert.match(page, /Title\s+Description\s+Status\s+Created \(UTC\)/);
+  assert.deepEqual(report.match(/Entry \d{3} — café/g), lines);
+});
+
+test('returns a JSON error when PDF generation fails', async (t) => {
+  t.mock.method(PDFDocument.prototype, 'heightOfString', () => {
+    throw new Error('Rendering failed');
   });
   const request = await startApi(t);
+  assert.equal((await request('/tasks', json('POST', { title: 'Task' }))).status, 201);
   const response = await request('/tasks/export/pdf');
   assert.equal(response.status, 500);
   assert.deepEqual(await response.json(), { error: 'Internal server error' });

@@ -54,14 +54,14 @@ curl 'http://localhost:3000/tasks?completed=false&sort=desc'
 
 `GET /tasks/export/pdf` downloads `tasks.pdf` as `application/pdf`. The report includes the title, description, completion status, and UTC creation date for each task. Missing or empty descriptions appear as a dash. An empty selection produces a valid report with an empty-state message.
 
-The export accepts the same optional `completed` and `sort` query parameters as the task list. Invalid values return HTTP 400 with the usual JSON error. Browser launch and rendering failures return HTTP 500 with a JSON error.
+The export accepts the same optional `completed` and `sort` query parameters as the task list. Invalid values return HTTP 400 with the usual JSON error. Rendering failures return HTTP 500 with a JSON error.
 
 ```sh
 curl --fail 'http://localhost:3000/tasks/export/pdf?completed=false&sort=desc' \
   --output tasks.pdf
 ```
 
-Puppeteer renders the HTML report locally with headless Chrome. `npm ci` downloads the compatible browser by default. On Linux the browser requires its system libraries and a working Chrome sandbox. If installation skips the download, set `PUPPETEER_EXECUTABLE_PATH` to a compatible Chrome binary. See the [Puppeteer system requirements](https://pptr.dev/guides/system-requirements).
+PDFKit generates the report directly in Node using embedded [Noto Sans v2.015](https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015) for Latin, Greek, and Cyrillic text. Reports repeat column headings on each page, and long descriptions continue across pages. The font is bundled in `assets` under the [SIL Open Font License](assets/NotoSans-OFL.txt). Keep that directory alongside `dist` when deploying the compiled server.
 
 ## Generate a QR code
 
@@ -85,4 +85,4 @@ npm test
 npm run build
 ```
 
-GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` launches Chrome for the PDF integration tests and extracts text from the generated PDF to verify the report. CI uses the runner's installed Chrome so the browser can use Ubuntu's sandbox profile.
+GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` generates real PDF reports and extracts their text to verify the contents and pagination.
