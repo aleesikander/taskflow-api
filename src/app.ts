@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { toUSVString } from 'node:util';
 import express, { type ErrorRequestHandler } from 'express';
+import QRCode from 'qrcode';
 import { z } from 'zod';
 
 type Task = { id: string; title: string; completed: boolean };
@@ -15,6 +17,12 @@ const updateTaskSchema = createTaskSchema
   .refine(({ title, completed }) => title !== undefined || completed !== undefined);
 const completedQuerySchema = z.enum(['true', 'false']).optional();
 const sortQuerySchema = z.enum(['asc', 'desc']).optional();
+const maxQrTextBytes = 1024;
+const qrCodeSchema = z.strictObject({
+  text: z.string().refine((text) =>
+    text.trim().length > 0 && Buffer.byteLength(text, 'utf8') <= maxQrTextBytes
+      && text === toUSVString(text)),
+});
 
 export function createApp() {
   const app = express();
@@ -23,6 +31,17 @@ export function createApp() {
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  app.post('/qr-code', async (req, res) => {
+    const input = qrCodeSchema.safeParse(req.body);
+    if (!input.success) {
+      return res.status(400).json({
+        error: `Provide non-blank Unicode text up to ${maxQrTextBytes} UTF-8 bytes`,
+      });
+    }
+
+    const png = await QRCode.toBuffer(input.data.text);
+    return res.type('png').set('Cache-Control', 'no-store').send(png);
+  });
   app.get('/tasks', (req, res) => {
     const { completed, sort } = req.query;
     const completedFilter = completedQuerySchema.safeParse(completed);

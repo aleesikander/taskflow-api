@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
 import type { AddressInfo } from 'node:net';
+import { PNG } from 'pngjs';
+import QRCode from 'qrcode';
 import { createApp } from '../src/app.ts';
+
+const decodeQr: typeof import('jsqr').default = createRequire(import.meta.url)('jsqr');
 
 async function startApi(t: TestContext) {
   const server = createApp().listen(0, '127.0.0.1');
@@ -27,6 +32,49 @@ test('health check responds and task list starts empty', async (t) => {
   const list = await request('/tasks');
   assert.equal(list.status, 200);
   assert.deepEqual(await list.json(), []);
+});
+
+test('generates a PNG QR code that decodes to the submitted text', async (t) => {
+  const request = await startApi(t);
+  for (const text of ['  Taskflow — café 🌍  ', 'é'.repeat(512)]) {
+    const response = await request('/qr-code', json('POST', { text }));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+
+    const { data, width, height } = PNG.sync.read(Buffer.from(await response.arrayBuffer()));
+    const decoded = decodeQr(new Uint8ClampedArray(data), width, height);
+    assert.ok(decoded);
+    assert.equal(decoded.data, text);
+  }
+});
+
+test('rejects invalid QR code input with JSON errors', async (t) => {
+  const request = await startApi(t);
+  for (const body of [{}, { text: '' }, { text: ' \n ' }, { text: 42 }, { text: null },
+    { text: 'é'.repeat(513) }, { text: '\ud800' }, { text: 'Valid', extra: true }, []]) {
+    const response = await request('/qr-code', json('POST', body));
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.deepEqual(await response.json(), {
+      error: 'Provide non-blank Unicode text up to 1024 UTF-8 bytes',
+    });
+  }
+
+  const malformed = await request('/qr-code', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"text":',
+  });
+  assert.equal(malformed.status, 400);
+  assert.deepEqual(await malformed.json(), { error: 'Malformed request' });
+});
+
+test('returns a JSON error when QR code generation fails', async (t) => {
+  t.mock.method(QRCode, 'toBuffer', async () => {
+    throw new Error('Rendering failed');
+  });
+  const request = await startApi(t);
+  const response = await request('/qr-code', json('POST', { text: 'Taskflow' }));
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Internal server error' });
 });
 
 test('creates, lists, retrieves, updates and deletes a task', async (t) => {

@@ -17,6 +17,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
+| POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
 | POST | `/tasks` | 201 with the created task and its location |
 | GET | `/tasks/:id` | 200 with the requested task |
@@ -47,6 +48,19 @@ Combine the parameters to filter and sort in the same request. Tasks with the sa
 ```sh
 curl 'http://localhost:3000/tasks?completed=false&sort=desc'
 ```
+
+## Generate a QR code
+
+Send a JSON object with a `text` field to `POST /qr-code`. The text must contain a non-whitespace character and fit within 1,024 UTF-8 bytes. The server generates the QR code locally and preserves the submitted text, including leading and trailing whitespace.
+
+```sh
+curl --fail http://localhost:3000/qr-code \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Taskflow API"}' \
+  --output qr-code.png
+```
+
+On success the response body is the PNG image with `Content-Type: image/png` and `Cache-Control: no-store`. Invalid input or malformed JSON returns HTTP 400, request bodies larger than 16 KB return HTTP 413, and unexpected generation failures return HTTP 500. Errors use the API's JSON `error` field.
 
 ## Checks
 
