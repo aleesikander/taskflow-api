@@ -3,6 +3,7 @@ import express, { type ErrorRequestHandler } from 'express';
 
 type Task = { id: string; title: string; completed: boolean };
 type TaskInput = Partial<Omit<Task, 'id'>>;
+type StoredTask = { task: Task; createdAt: number };
 
 function validateTask(body: unknown, creating: boolean): TaskInput | null {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
@@ -30,38 +31,55 @@ function validateTask(body: unknown, creating: boolean): TaskInput | null {
 
 export function createApp() {
   const app = express();
-  const tasks = new Map<string, Task>();
+  const tasks = new Map<string, StoredTask>();
 
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
-  app.get('/tasks', (_req, res) => res.json([...tasks.values()]));
+  app.get('/tasks', (req, res) => {
+    const { completed, sort } = req.query;
+    if (completed !== undefined && completed !== 'true' && completed !== 'false') {
+      return res.status(400).json({ error: 'completed must be true or false' });
+    }
+    if (sort !== undefined && sort !== 'asc' && sort !== 'desc') {
+      return res.status(400).json({ error: 'sort must be asc or desc' });
+    }
+
+    let results = [...tasks.values()];
+    if (completed !== undefined) {
+      results = results.filter(({ task }) => task.completed === (completed === 'true'));
+    }
+    if (sort !== undefined) {
+      const direction = sort === 'asc' ? 1 : -1;
+      results.sort((a, b) => direction * (a.createdAt - b.createdAt));
+    }
+    return res.json(results.map(({ task }) => task));
+  });
 
   app.post('/tasks', (req, res) => {
     const input = validateTask(req.body, true);
     if (input?.title === undefined) return res.status(400).json({ error: 'Invalid task fields' });
 
     const task: Task = { id: randomUUID(), title: input.title, completed: input.completed ?? false };
-    tasks.set(task.id, task);
+    tasks.set(task.id, { task, createdAt: Date.now() });
     return res.location(`/tasks/${task.id}`).status(201).json(task);
   });
 
   app.get('/tasks/:id', (req, res) => {
-    const task = tasks.get(req.params.id);
+    const task = tasks.get(req.params.id)?.task;
     if (!task) return res.status(404).json({ error: 'Task not found' });
     return res.json(task);
   });
 
   app.patch('/tasks/:id', (req, res) => {
-    const task = tasks.get(req.params.id);
-    if (!task) return res.status(404).json({ error: 'Task not found' });
+    const stored = tasks.get(req.params.id);
+    if (!stored) return res.status(404).json({ error: 'Task not found' });
 
     const input = validateTask(req.body, false);
     if (!input) return res.status(400).json({ error: 'Invalid task fields' });
 
-    const updated = { ...task, ...input };
-    tasks.set(task.id, updated);
-    return res.json(updated);
+    stored.task = { ...stored.task, ...input };
+    return res.json(stored.task);
   });
 
   app.delete('/tasks/:id', (req, res) => {

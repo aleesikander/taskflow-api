@@ -31,6 +31,21 @@ curl -i http://localhost:3000/tasks \
   -d '{"title":"Write release notes"}'
 ```
 
+## Filter and sort tasks
+
+`GET /tasks` accepts two optional query parameters. Each can appear once.
+
+| Parameter | Values | Default when omitted |
+| --- | --- | --- |
+| `completed` | `true` for completed tasks or `false` for incomplete tasks | Include both statuses |
+| `sort` | `asc` for oldest first or `desc` for newest first, by creation time | Keep insertion order |
+
+Combine the parameters to filter and sort in the same request. Tasks with the same creation time keep their insertion order. Updating a task preserves its creation time. Empty, repeated, or unsupported values for either parameter return HTTP 400 with a JSON error.
+
+```sh
+curl 'http://localhost:3000/tasks?completed=false&sort=desc'
+```
+
 ## Checks
 
 ```sh

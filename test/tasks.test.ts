@@ -52,6 +52,51 @@ test('creates, lists, retrieves, updates and deletes a task', async (t) => {
   assert.deepEqual(await (await request('/tasks')).json(), []);
 });
 
+test('filters by completion and sorts by creation time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
+  const request = await startApi(t);
+  const oldest = await (await request('/tasks', json('POST', { title: 'Oldest' }))).json();
+  t.mock.timers.tick(1_000);
+  const completed = await (await request('/tasks', json('POST', {
+    title: 'Completed', completed: true,
+  }))).json();
+  const newest = await (await request('/tasks', json('POST', { title: 'Newest' }))).json();
+  t.mock.timers.tick(1_000);
+  const updated = await (await request(`/tasks/${oldest.id}`, json('PATCH', {
+    title: 'Updated oldest',
+  }))).json();
+
+  for (const [query, expected] of [
+    ['', [updated, completed, newest]],
+    ['?completed=true', [completed]],
+    ['?completed=false', [updated, newest]],
+    ['?sort=asc', [updated, completed, newest]],
+    ['?sort=desc', [completed, newest, updated]],
+    ['?completed=false&sort=desc', [newest, updated]],
+    ['', [updated, completed, newest]],
+  ] as const) {
+    const response = await request(`/tasks${query}`);
+    assert.equal(response.status, 200, query);
+    assert.deepEqual(await response.json(), expected, query);
+  }
+});
+
+test('rejects invalid and repeated task list parameters', async (t) => {
+  const request = await startApi(t);
+  for (const [parameter, invalidValues, error] of [
+    ['completed', ['', 'yes', 'False', 'true&completed=false'], 'completed must be true or false'],
+    ['sort', ['', 'newest', 'DESC', 'asc&sort=asc'], 'sort must be asc or desc'],
+  ] as const) {
+    for (const value of invalidValues) {
+      const query = `${parameter}=${value}`;
+      const response = await request(`/tasks?${query}`);
+      assert.equal(response.status, 400, query);
+      assert.deepEqual(await response.json(), { error }, query);
+    }
+  }
+  assert.deepEqual(await (await request('/tasks?completed=true&sort=asc')).json(), []);
+});
+
 test('rejects invalid create and update requests without changing stored tasks', async (t) => {
   const request = await startApi(t);
   for (const body of [{}, { title: ' ' }, { title: 'a'.repeat(201) }, { title: 42 },
