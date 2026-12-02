@@ -25,6 +25,8 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 
 Send create and update bodies as JSON. A task has a generated UUID, a title of 1–200 characters after trimming, and a Boolean `completed` field that defaults to `false`. Create requests require a title. Update requests require at least one of `title` and `completed`. Errors return a JSON object with an `error` message. Invalid input returns 400 and missing tasks return 404.
 
+Zod validates task request bodies and the `completed` and `sort` query parameters. Extra fields in create and update bodies return HTTP 400 with `{"error":"Invalid task fields"}`. The task list ignores unrelated query parameters.
+
 ```sh
 curl -i http://localhost:3000/tasks \
   -H 'Content-Type: application/json' \

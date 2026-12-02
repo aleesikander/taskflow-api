@@ -73,6 +73,7 @@ test('filters by completion and sorts by creation time', async (t) => {
     ['?sort=asc', [updated, completed, newest]],
     ['?sort=desc', [completed, newest, updated]],
     ['?completed=false&sort=desc', [newest, updated]],
+    ['?extra=1&completed=true', [completed]],
     ['', [updated, completed, newest]],
   ] as const) {
     const response = await request(`/tasks${query}`);
@@ -84,7 +85,8 @@ test('filters by completion and sorts by creation time', async (t) => {
 test('rejects invalid and repeated task list parameters', async (t) => {
   const request = await startApi(t);
   for (const [parameter, invalidValues, error] of [
-    ['completed', ['', 'yes', 'False', 'true&completed=false'], 'completed must be true or false'],
+    ['completed', ['', 'yes', 'False', 'true&completed=false', 'yes&sort=newest'],
+      'completed must be true or false'],
     ['sort', ['', 'newest', 'DESC', 'asc&sort=asc'], 'sort must be asc or desc'],
   ] as const) {
     for (const value of invalidValues) {
@@ -99,7 +101,7 @@ test('rejects invalid and repeated task list parameters', async (t) => {
 
 test('rejects invalid create and update requests without changing stored tasks', async (t) => {
   const request = await startApi(t);
-  for (const body of [{}, { title: ' ' }, { title: 'a'.repeat(201) }, { title: 42 },
+  for (const body of [{}, { completed: true }, { title: ' ' }, { title: 'a'.repeat(201) }, { title: 42 },
     { title: 'Valid', completed: 'false' }, { title: 'Valid', id: 'custom' }, []]) {
     const response = await request('/tasks', json('POST', body));
     assert.equal(response.status, 400, JSON.stringify(body));
@@ -108,10 +110,26 @@ test('rejects invalid create and update requests without changing stored tasks',
   assert.deepEqual(await (await request('/tasks')).json(), []);
   const task = await (await request('/tasks', json('POST', { title: 'Original' }))).json();
   const path = `/tasks/${task.id}`;
-  for (const body of [{}, { title: null }, { completed: 1 }, { id: 'custom' }]) {
-    assert.equal((await request(path, json('PATCH', body))).status, 400);
+  for (const body of [{}, { title: null }, { completed: 1 }, { completed: false, id: 'custom' }, []]) {
+    const response = await request(path, json('PATCH', body));
+    assert.equal(response.status, 400, JSON.stringify(body));
+    assert.deepEqual(await response.json(), { error: 'Invalid task fields' });
   }
   assert.deepEqual(await (await request(path)).json(), task);
+});
+
+test('trims titles before checking length and accepts explicit false updates', async (t) => {
+  const request = await startApi(t);
+  const title = 'a'.repeat(200);
+  const created = await request('/tasks', json('POST', { title: ` ${title} `, completed: true }));
+  assert.equal(created.status, 201);
+  const task = await created.json();
+  assert.equal(task.title, title);
+  assert.equal(task.completed, true);
+
+  const updated = await request(`/tasks/${task.id}`, json('PATCH', { completed: false }));
+  assert.equal(updated.status, 200);
+  assert.deepEqual(await updated.json(), { ...task, completed: false });
 });
 
 test('returns JSON errors for malformed, oversized and missing requests', async (t) => {
@@ -125,7 +143,8 @@ test('returns JSON errors for malformed, oversized and missing requests', async 
   assert.equal(oversized.status, 413);
   assert.deepEqual(await oversized.json(), { error: 'Request body too large' });
 
-  for (const init of [undefined, json('PATCH', { completed: true }), { method: 'DELETE' }]) {
+  for (const init of [undefined, json('PATCH', { completed: true }), json('PATCH', {}),
+    { method: 'DELETE' }]) {
     const missing = await request('/tasks/missing', init);
     assert.equal(missing.status, 404);
     assert.deepEqual(await missing.json(), { error: 'Task not found' });
