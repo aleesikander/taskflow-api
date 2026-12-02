@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler } from 'express';
 import { z } from 'zod';
+import { holidaysRouter } from './holidays.ts';
 
 type Task = { id: string; title: string; completed: boolean };
 type StoredTask = { task: Task; createdAt: number };
@@ -23,6 +24,7 @@ export function createApp() {
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  app.use('/holidays', holidaysRouter);
   app.get('/tasks', (req, res) => {
     const { completed, sort } = req.query;
     const completedFilter = completedQuerySchema.safeParse(completed);

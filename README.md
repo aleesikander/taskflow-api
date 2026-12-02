@@ -17,6 +17,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
+| GET | `/holidays` | 200 with public holidays for a country and year |
 | GET | `/tasks` | 200 with the task list |
 | POST | `/tasks` | 201 with the created task and its location |
 | GET | `/tasks/:id` | 200 with the requested task |
@@ -48,6 +49,23 @@ Combine the parameters to filter and sort in the same request. Tasks with the sa
 curl 'http://localhost:3000/tasks?completed=false&sort=desc'
 ```
 
+## Public holidays
+
+`GET /holidays` requires a two-letter ISO 3166-1 country code (`countryCode`) and a four-digit year (`year`). Country codes are case-insensitive and returned in uppercase.
+
+```sh
+curl 'http://localhost:3000/holidays?countryCode=us&year=2025'
+```
+
+The response contains `countryCode`, the numeric `year`, and a `holidays` array. Each holiday has an ISO date (`date`), an English `name`, a `localName`, a `global` flag for nationwide holidays, a nullable `counties` array of regional codes, and a `types` array. The endpoint includes entries with a `Public` type, including regional public holidays. Data comes from the [Nager.Date v3 endpoint](https://date.nager.at/api/v3/PublicHolidays/2025/US).
+
+| HTTP status | When it occurs |
+| --- | --- |
+| 400 | Missing, malformed, or repeated parameters, or a year that the provider does not support |
+| 404 | The provider has no data for the country and year |
+| 502 | The provider fails or returns an invalid payload |
+| 504 | The request to the provider exceeds five seconds |
+
 ## Checks
 
 ```sh
@@ -57,4 +75,4 @@ npm test
 npm run build
 ```
 
-GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner.
+GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. The holiday tests in `npm test` mock Axios. CI also runs `npm run test:integration`, which calls the holiday endpoint without mocks and requests the public US holiday calendar for 2025 from `date.nager.at`. The live check requires network access and uses only public country and year values.
