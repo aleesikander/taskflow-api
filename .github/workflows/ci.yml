@@ -7,8 +7,13 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: garnet-org/action@24833a47c19aad605bb10bcd9b8cad8f318ca187  # GitHub Release v2.6.0
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
