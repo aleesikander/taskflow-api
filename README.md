@@ -85,4 +85,4 @@ npm test
 npm run build
 ```
 
-GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` launches Chrome for the PDF integration tests and extracts text from the generated PDF to verify the report.
+GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` launches Chrome for the PDF integration tests and extracts text from the generated PDF to verify the report. CI uses the runner's installed Chrome so the browser can use Ubuntu's sandbox profile.
