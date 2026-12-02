@@ -1,33 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler } from 'express';
+import { z } from 'zod';
 
 type Task = { id: string; title: string; completed: boolean };
-type TaskInput = Partial<Omit<Task, 'id'>>;
 type StoredTask = { task: Task; createdAt: number };
 
-function validateTask(body: unknown, creating: boolean): TaskInput | null {
-  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
-
-  const fields = body as Record<string, unknown>;
-  const keys = Object.keys(fields);
-  if (keys.length === 0 || keys.some((key) => key !== 'title' && key !== 'completed')) {
-    return null;
-  }
-
-  const result: TaskInput = {};
-  if (creating || Object.hasOwn(fields, 'title')) {
-    if (typeof fields.title !== 'string') return null;
-    const title = fields.title.trim();
-    if (title.length === 0 || title.length > 200) return null;
-    result.title = title;
-  }
-
-  if (Object.hasOwn(fields, 'completed')) {
-    if (typeof fields.completed !== 'boolean') return null;
-    result.completed = fields.completed;
-  }
-  return result;
-}
+const titleSchema = z.string().trim().min(1).max(200);
+const createTaskSchema = z.strictObject({
+  title: titleSchema,
+  completed: z.boolean().exactOptional(),
+});
+const updateTaskSchema = createTaskSchema
+  .extend({ title: titleSchema.exactOptional() })
+  .refine(({ title, completed }) => title !== undefined || completed !== undefined);
+const completedQuerySchema = z.enum(['true', 'false']).optional();
+const sortQuerySchema = z.enum(['asc', 'desc']).optional();
 
 export function createApp() {
   const app = express();
@@ -38,29 +25,32 @@ export function createApp() {
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/tasks', (req, res) => {
     const { completed, sort } = req.query;
-    if (completed !== undefined && completed !== 'true' && completed !== 'false') {
+    const completedFilter = completedQuerySchema.safeParse(completed);
+    if (!completedFilter.success) {
       return res.status(400).json({ error: 'completed must be true or false' });
     }
-    if (sort !== undefined && sort !== 'asc' && sort !== 'desc') {
+    const sortOrder = sortQuerySchema.safeParse(sort);
+    if (!sortOrder.success) {
       return res.status(400).json({ error: 'sort must be asc or desc' });
     }
 
     let results = [...tasks.values()];
-    if (completed !== undefined) {
-      results = results.filter(({ task }) => task.completed === (completed === 'true'));
+    if (completedFilter.data !== undefined) {
+      results = results.filter(({ task }) => task.completed === (completedFilter.data === 'true'));
     }
-    if (sort !== undefined) {
-      const direction = sort === 'asc' ? 1 : -1;
+    if (sortOrder.data !== undefined) {
+      const direction = sortOrder.data === 'asc' ? 1 : -1;
       results.sort((a, b) => direction * (a.createdAt - b.createdAt));
     }
     return res.json(results.map(({ task }) => task));
   });
 
   app.post('/tasks', (req, res) => {
-    const input = validateTask(req.body, true);
-    if (input?.title === undefined) return res.status(400).json({ error: 'Invalid task fields' });
+    const input = createTaskSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Invalid task fields' });
 
-    const task: Task = { id: randomUUID(), title: input.title, completed: input.completed ?? false };
+    const { title, completed = false } = input.data;
+    const task: Task = { id: randomUUID(), title, completed };
     tasks.set(task.id, { task, createdAt: Date.now() });
     return res.location(`/tasks/${task.id}`).status(201).json(task);
   });
@@ -75,10 +65,10 @@ export function createApp() {
     const stored = tasks.get(req.params.id);
     if (!stored) return res.status(404).json({ error: 'Task not found' });
 
-    const input = validateTask(req.body, false);
-    if (!input) return res.status(400).json({ error: 'Invalid task fields' });
+    const input = updateTaskSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Invalid task fields' });
 
-    stored.task = { ...stored.task, ...input };
+    stored.task = { ...stored.task, ...input.data };
     return res.json(stored.task);
   });
 
