@@ -3,7 +3,9 @@ import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
 import type { AddressInfo } from 'node:net';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PNG } from 'pngjs';
+import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { createApp } from '../src/app.ts';
 
@@ -22,6 +24,28 @@ async function startApi(t: TestContext) {
 
 function json(method: string, body: unknown): RequestInit {
   return { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+async function readPdfText(response: Response) {
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/pdf');
+  assert.match(response.headers.get('content-disposition') ?? '', /^attachment; filename=(?:"tasks\.pdf"|tasks\.pdf)$/);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const data = new Uint8Array(await response.arrayBuffer());
+  assert.equal(Buffer.from(data.subarray(0, 5)).toString(), '%PDF-');
+  const loading = getDocument({ data });
+  try {
+    const pdf = await loading.promise;
+    const pages = [];
+    for (let number = 1; number <= pdf.numPages; number++) {
+      const page = await pdf.getPage(number);
+      const { items } = await page.getTextContent();
+      pages.push(items.flatMap((item) => 'str' in item ? [item.str] : []).join(' '));
+    }
+    return pages.join('\f');
+  } finally {
+    await loading.destroy();
+  }
 }
 
 test('health check responds and task list starts empty', async (t) => {
@@ -130,6 +154,82 @@ test('filters by completion and sorts by creation time', async (t) => {
   }
 });
 
+test('exports an actual PDF with task details, filters, and creation dates', {
+  timeout: 60_000,
+}, async (t) => {
+  const request = await startApi(t);
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2025-03-01T23:00:00Z') });
+  const older = await request('/tasks', json('POST', {
+    title: 'Plan & review', description: '  Keep <b>literal</b> text.  ', completed: true,
+  }));
+  assert.equal(older.status, 201);
+  const task = await older.json();
+  assert.equal(task.description, 'Keep <b>literal</b> text.');
+  t.mock.timers.tick(86_400_000);
+  const newer = await request('/tasks', json('POST', { title: 'Publish report' }));
+  assert.equal(newer.status, 201);
+  const updated = await request(`/tasks/${task.id}`, json('PATCH', {
+    description: 'Keep <b>literal</b> text & verify.',
+  }));
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).description, 'Keep <b>literal</b> text & verify.');
+  t.mock.timers.reset();
+
+  const report = await readPdfText(await request('/tasks/export/pdf?sort=desc'));
+  assert.match(report, /Task report/);
+  assert.match(report, /Publish report\s+—\s+Incomplete\s+2025-03-02/);
+  assert.match(report, /Plan & review\s+Keep <b>literal<\/b> text & verify\.\s+Completed\s+2025-03-01/);
+  assert.ok(report.indexOf('Publish report') < report.indexOf('Plan & review'));
+
+  const filtered = await readPdfText(await request('/tasks/export/pdf?completed=true'));
+  assert.match(filtered, /Plan & review/);
+  assert.doesNotMatch(filtered, /Publish report/);
+});
+
+test('exports an empty PDF and rejects invalid export parameters', {
+  timeout: 45_000,
+}, async (t) => {
+  const request = await startApi(t);
+  const empty = await readPdfText(await request('/tasks/export/pdf'));
+  assert.match(empty, /No tasks to report/);
+
+  for (const [query, error] of [
+    ['completed=true&completed=false', 'completed must be true or false'],
+    ['sort=newest', 'sort must be asc or desc'],
+  ]) {
+    const response = await request(`/tasks/export/pdf?${query}`);
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error });
+  }
+});
+
+test('preserves Unicode and long descriptions across PDF pages', async (t) => {
+  const request = await startApi(t);
+  const lines = Array.from({ length: 90 }, (_, index) => `Entry ${100 + index} — café`);
+  const task = await request('/tasks', json('POST', {
+    title: 'Café — Αθήνα — Київ', description: lines.join('\n'),
+  }));
+  assert.equal(task.status, 201);
+
+  const report = await readPdfText(await request('/tasks/export/pdf'));
+  const pages = report.split('\f');
+  assert.ok(pages.length > 1);
+  assert.match(report, /Café — Αθήνα — Київ/);
+  for (const page of pages) assert.match(page, /Title\s+Description\s+Status\s+Created \(UTC\)/);
+  assert.deepEqual(report.match(/Entry \d{3} — café/g), lines);
+});
+
+test('returns a JSON error when PDF generation fails', async (t) => {
+  t.mock.method(PDFDocument.prototype, 'heightOfString', () => {
+    throw new Error('Rendering failed');
+  });
+  const request = await startApi(t);
+  assert.equal((await request('/tasks', json('POST', { title: 'Task' }))).status, 201);
+  const response = await request('/tasks/export/pdf');
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Internal server error' });
+});
+
 test('rejects invalid and repeated task list parameters', async (t) => {
   const request = await startApi(t);
   for (const [parameter, invalidValues, error] of [
@@ -150,7 +250,8 @@ test('rejects invalid and repeated task list parameters', async (t) => {
 test('rejects invalid create and update requests without changing stored tasks', async (t) => {
   const request = await startApi(t);
   for (const body of [{}, { completed: true }, { title: ' ' }, { title: 'a'.repeat(201) }, { title: 42 },
-    { title: 'Valid', completed: 'false' }, { title: 'Valid', id: 'custom' }, []]) {
+    { title: 'Valid', completed: 'false' }, { title: 'Valid', id: 'custom' },
+    { title: 'Valid', description: 10 }, { title: 'Valid', description: 'a'.repeat(2001) }, []]) {
     const response = await request('/tasks', json('POST', body));
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.deepEqual(await response.json(), { error: 'Invalid task fields' });
@@ -158,7 +259,8 @@ test('rejects invalid create and update requests without changing stored tasks',
   assert.deepEqual(await (await request('/tasks')).json(), []);
   const task = await (await request('/tasks', json('POST', { title: 'Original' }))).json();
   const path = `/tasks/${task.id}`;
-  for (const body of [{}, { title: null }, { completed: 1 }, { completed: false, id: 'custom' }, []]) {
+  for (const body of [{}, { title: null }, { description: null }, { completed: 1 },
+    { completed: false, id: 'custom' }, []]) {
     const response = await request(path, json('PATCH', body));
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.deepEqual(await response.json(), { error: 'Invalid task fields' });

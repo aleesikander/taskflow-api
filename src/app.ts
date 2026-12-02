@@ -3,18 +3,21 @@ import { toUSVString } from 'node:util';
 import express, { type ErrorRequestHandler } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
+import { generateTasksPdf } from './tasks-pdf.ts';
 
-type Task = { id: string; title: string; completed: boolean };
+type Task = { id: string; title: string; description?: string; completed: boolean };
 type StoredTask = { task: Task; createdAt: number };
 
 const titleSchema = z.string().trim().min(1).max(200);
 const createTaskSchema = z.strictObject({
   title: titleSchema,
+  description: z.string().trim().max(2000).exactOptional(),
   completed: z.boolean().exactOptional(),
 });
 const updateTaskSchema = createTaskSchema
   .extend({ title: titleSchema.exactOptional() })
-  .refine(({ title, completed }) => title !== undefined || completed !== undefined);
+  .refine(({ title, description, completed }) =>
+    title !== undefined || description !== undefined || completed !== undefined);
 const completedQuerySchema = z.enum(['true', 'false']).optional();
 const sortQuerySchema = z.enum(['asc', 'desc']).optional();
 const maxQrTextBytes = 1024;
@@ -43,33 +46,25 @@ export function createApp() {
     return res.type('png').set('Cache-Control', 'no-store').send(png);
   });
   app.get('/tasks', (req, res) => {
-    const { completed, sort } = req.query;
-    const completedFilter = completedQuerySchema.safeParse(completed);
-    if (!completedFilter.success) {
-      return res.status(400).json({ error: 'completed must be true or false' });
-    }
-    const sortOrder = sortQuerySchema.safeParse(sort);
-    if (!sortOrder.success) {
-      return res.status(400).json({ error: 'sort must be asc or desc' });
-    }
+    const selection = selectTasks(tasks.values(), req.query);
+    if (!selection.ok) return res.status(400).json({ error: selection.error });
+    return res.json(selection.tasks.map(({ task }) => task));
+  });
 
-    let results = [...tasks.values()];
-    if (completedFilter.data !== undefined) {
-      results = results.filter(({ task }) => task.completed === (completedFilter.data === 'true'));
-    }
-    if (sortOrder.data !== undefined) {
-      const direction = sortOrder.data === 'asc' ? 1 : -1;
-      results.sort((a, b) => direction * (a.createdAt - b.createdAt));
-    }
-    return res.json(results.map(({ task }) => task));
+  app.get('/tasks/export/pdf', async (req, res) => {
+    const selection = selectTasks(tasks.values(), req.query);
+    if (!selection.ok) return res.status(400).json({ error: selection.error });
+
+    const pdf = await generateTasksPdf(selection.tasks);
+    return res.attachment('tasks.pdf').set('Cache-Control', 'no-store').send(pdf);
   });
 
   app.post('/tasks', (req, res) => {
     const input = createTaskSchema.safeParse(req.body);
     if (!input.success) return res.status(400).json({ error: 'Invalid task fields' });
 
-    const { title, completed = false } = input.data;
-    const task: Task = { id: randomUUID(), title, completed };
+    const { completed = false, ...fields } = input.data;
+    const task = { id: randomUUID(), ...fields, completed };
     tasks.set(task.id, { task, createdAt: Date.now() });
     return res.location(`/tasks/${task.id}`).status(201).json(task);
   });
@@ -116,4 +111,25 @@ export function createApp() {
   app.use(handleError);
 
   return app;
+}
+
+function selectTasks(tasks: Iterable<StoredTask>, { completed, sort }: Record<string, unknown>) {
+  const completedFilter = completedQuerySchema.safeParse(completed);
+  if (!completedFilter.success) {
+    return { ok: false, error: 'completed must be true or false' } as const;
+  }
+  const sortOrder = sortQuerySchema.safeParse(sort);
+  if (!sortOrder.success) {
+    return { ok: false, error: 'sort must be asc or desc' } as const;
+  }
+
+  let results = [...tasks];
+  if (completedFilter.data !== undefined) {
+    results = results.filter(({ task }) => task.completed === (completedFilter.data === 'true'));
+  }
+  if (sortOrder.data !== undefined) {
+    const direction = sortOrder.data === 'asc' ? 1 : -1;
+    results.sort((a, b) => direction * (a.createdAt - b.createdAt));
+  }
+  return { ok: true, tasks: results } as const;
 }

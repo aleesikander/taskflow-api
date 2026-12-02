@@ -19,12 +19,13 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | GET | `/health` | 200 with `{"status":"ok"}` |
 | POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
+| GET | `/tasks/export/pdf` | 200 with a downloadable task report |
 | POST | `/tasks` | 201 with the created task and its location |
 | GET | `/tasks/:id` | 200 with the requested task |
 | PATCH | `/tasks/:id` | 200 with the updated task |
 | DELETE | `/tasks/:id` | 204 with an empty response |
 
-Send create and update bodies as JSON. A task has a generated UUID, a title of 1–200 characters after trimming, and a Boolean `completed` field that defaults to `false`. Create requests require a title. Update requests require at least one of `title` and `completed`. Errors return a JSON object with an `error` message. Invalid input returns 400 and missing tasks return 404.
+Send create and update bodies as JSON. A task has a generated UUID, a title of 1–200 characters after trimming, an optional `description` of up to 2,000 characters after trimming, and a Boolean `completed` field that defaults to `false`. Create requests require a title. Update requests require at least one of `title`, `description`, and `completed`. Use an empty string to clear a description. Errors return a JSON object with an `error` message. Invalid input returns 400 and missing tasks return 404.
 
 Zod validates task request bodies and the `completed` and `sort` query parameters. Extra fields in create and update bodies return HTTP 400 with `{"error":"Invalid task fields"}`. The task list ignores unrelated query parameters.
 
@@ -49,6 +50,19 @@ Combine the parameters to filter and sort in the same request. Tasks with the sa
 curl 'http://localhost:3000/tasks?completed=false&sort=desc'
 ```
 
+## Export tasks to PDF
+
+`GET /tasks/export/pdf` downloads `tasks.pdf` as `application/pdf`. The report includes the title, description, completion status, and UTC creation date for each task. Missing or empty descriptions appear as a dash. An empty selection produces a valid report with an empty-state message.
+
+The export accepts the same optional `completed` and `sort` query parameters as the task list. Invalid values return HTTP 400 with the usual JSON error. Rendering failures return HTTP 500 with a JSON error.
+
+```sh
+curl --fail 'http://localhost:3000/tasks/export/pdf?completed=false&sort=desc' \
+  --output tasks.pdf
+```
+
+PDFKit generates the report directly in Node using embedded [Noto Sans v2.015](https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015) for Latin, Greek, and Cyrillic text. Reports repeat column headings on each page, and long descriptions continue across pages. The font is bundled in `assets` under the [SIL Open Font License](assets/NotoSans-OFL.txt). Keep that directory alongside `dist` when deploying the compiled server.
+
 ## Generate a QR code
 
 Send a JSON object with a `text` field to `POST /qr-code`. The text must contain a non-whitespace character and fit within 1,024 UTF-8 bytes. The server generates the QR code locally and preserves the submitted text, including leading and trailing whitespace.
@@ -71,4 +85,4 @@ npm test
 npm run build
 ```
 
-GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner.
+GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` generates real PDF reports and extracts their text to verify the contents and pagination.
