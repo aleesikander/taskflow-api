@@ -22,4 +22,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+        env:
+          RUN_LIVE_REST_COUNTRIES_TEST: '1'
+          # Public demo key documented by REST Countries.
+          REST_COUNTRIES_API_KEY: rc_live_demo
       - run: npm run build

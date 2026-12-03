@@ -17,6 +17,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
+| GET | `/countries/:code` | 200 with country information |
 | POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
 | GET | `/tasks/stats` | 200 with task counts and completion percentage |
@@ -108,6 +109,18 @@ curl --fail http://localhost:3000/qr-code \
 
 On success the response body is the PNG image with `Content-Type: image/png` and `Cache-Control: no-store`. Invalid input or malformed JSON returns HTTP 400, request bodies larger than 16 KB return HTTP 413, and unexpected generation failures return HTTP 500. Errors use the API's JSON `error` field.
 
+## Look up a country
+
+Set the server's `REST_COUNTRIES_API_KEY` environment variable to a REST Countries v5 API key. Then call `GET /countries/:code` with an ISO 3166-1 alpha-2, alpha-3, or three-digit numeric code. Letter codes are case-insensitive. Preserve leading zeros in numeric codes. [REST Countries API docs](https://restcountries.com/docs/countries)
+
+```sh
+curl --fail http://localhost:3000/countries/CA
+```
+
+The JSON response contains `name` (the common name), `capital` (an array of capital names), `region`, `population`, and `currencies` (an array of objects with `code`, `name`, and a `symbol` when provided). Missing capital or currency lists are returned as empty arrays.
+
+Errors use the JSON `error` field. Malformed codes return HTTP 400, unknown countries return HTTP 404, and missing server configuration returns HTTP 503. Upstream failures and invalid responses return HTTP 502. The upstream request has a five-second deadline and returns HTTP 504 if it times out.
+
 ## Checks
 
 ```sh
@@ -118,3 +131,5 @@ npm run build
 ```
 
 GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` generates real PDF reports and extracts their text to verify the contents and pagination.
+
+CI also calls the live REST Countries API using the published demo key and the public Canada code `CA`. This checks the provider's live Canada sample. Full country lookups require a regular API key. To run the live test locally with the public demo key, use `REST_COUNTRIES_API_KEY=rc_live_demo RUN_LIVE_REST_COUNTRIES_TEST=1 npm test`. [REST Countries demo documentation](https://restcountries.com/docs#authentication)
