@@ -14,6 +14,14 @@ npm start
 
 The server listens on port 3000 by default. Set `PORT` to use a different port.
 
+Run a quick health check from a second terminal while the server is running.
+
+```sh
+curl --fail --silent --show-error http://localhost:3000/health
+```
+
+A healthy server returns `{"status":"ok"}`. If you set `PORT`, use that port in the URL.
+
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
