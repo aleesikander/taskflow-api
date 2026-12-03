@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { generateTasksPdf } from './tasks-pdf.ts';
 import { generateMarkdownPdf } from './markdown-pdf.ts';
 import { getCountry } from './countries.ts';
+import { imageResize } from './image-resize.ts';
 
 type Task = { id: string; title: string; description?: string; completed: boolean };
 type StoredTask = { task: Task; createdAt: number };
@@ -48,6 +49,7 @@ export function createApp() {
   const app = express();
   const tasks = new Map<string, StoredTask>();
 
+  app.use(imageResize);
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));

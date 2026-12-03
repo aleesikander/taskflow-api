@@ -5,6 +5,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import jpeg from 'jpeg-js';
 import { PNG } from 'pngjs';
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
@@ -638,4 +639,73 @@ test('returns a JSON error when the Markdown renderer fails', async (t) => {
   const response = await request('/documents/markdown/pdf', json('POST', { markdown: '# Sample' }));
   assert.equal(response.status, 500);
   assert.deepEqual(await response.json(), { error: 'Could not generate PDF' });
+});
+
+function resizeForm(image?: Uint8Array, width = '20', height = '20', preserveAspectRatio?: string) {
+  const form = new FormData();
+  if (image) form.set('image', new Blob([Uint8Array.from(image)]), 'upload');
+  form.set('width', width);
+  form.set('height', height);
+  if (preserveAspectRatio !== undefined) form.set('preserveAspectRatio', preserveAspectRatio);
+  return form;
+}
+
+test('resizes a synthetic PNG to fit within the requested dimensions by default', async (t) => {
+  const request = await startApi(t);
+  const image = new PNG({ width: 80, height: 40 });
+  image.data.fill(128);
+  const response = await request('/images/resize', {
+    method: 'POST', body: resizeForm(PNG.sync.write(image)),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(response.headers.get('content-type'), 'image/png');
+  const resized = PNG.sync.read(Buffer.from(await response.arrayBuffer()));
+  assert.equal(resized.width, 20);
+  assert.equal(resized.height, 10);
+  assert.ok(Math.abs(resized.data.readUInt8(3) - 128) <= 1);
+});
+
+test('resizes a synthetic JPEG to the exact requested dimensions when opted out', async (t) => {
+  const request = await startApi(t);
+  const image = jpeg.encode({ width: 24, height: 48, data: Buffer.alloc(24 * 48 * 4, 128) });
+  const response = await request('/images/resize', {
+    method: 'POST', body: resizeForm(image.data, '13', '15', 'false'),
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(response.headers.get('content-type'), 'image/jpeg');
+  const resized = jpeg.decode(Buffer.from(await response.arrayBuffer()), { tolerantDecoding: false });
+  assert.equal(resized.width, 13);
+  assert.equal(resized.height, 15);
+});
+
+test('validates resize uploads, dimensions and multipart fields', async (t) => {
+  const request = await startApi(t);
+  const png = PNG.sync.write(new PNG({ width: 4, height: 3 }));
+  const duplicate = resizeForm(png);
+  duplicate.append('width', '10');
+
+  const cases = [
+    { body: resizeForm(), status: 400 },
+    { body: resizeForm(png, '0'), status: 400 },
+    { body: resizeForm(png, '20', '2049'), status: 400 },
+    { body: resizeForm(png, '1.5'), status: 400 },
+    { body: resizeForm(png, '10', '10', 'yes'), status: 400 },
+    { body: duplicate, status: 400 },
+    { body: resizeForm(Buffer.from('GIF89a')), status: 415 },
+    { body: resizeForm(png.subarray(0, 33)), status: 422 },
+    { body: resizeForm(Buffer.alloc(5 * 1024 * 1024 + 1)), status: 413 },
+    { body: resizeForm(PNG.sync.write(new PNG({ width: 4097, height: 1 }))), status: 413 },
+  ];
+
+  for (const { body, status } of cases) {
+    const response = await request('/images/resize', { method: 'POST', body });
+    assert.equal(response.status, status, await response.clone().text());
+    assert.equal(typeof (await response.json()).error, 'string');
+  }
+  const wrongType = await request('/images/resize', json('POST', {}));
+  assert.equal(wrongType.status, 415);
+  const malformed = await request('/images/resize', {
+    method: 'POST', body: 'incomplete', headers: { 'content-type': 'multipart/form-data' },
+  });
+  assert.equal(malformed.status, 400);
 });

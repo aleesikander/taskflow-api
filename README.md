@@ -19,6 +19,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | GET | `/health` | 200 with `{"status":"ok"}` |
 | GET | `/countries/:code` | 200 with country information |
 | POST | `/documents/markdown/pdf` | 200 with a downloadable Markdown PDF |
+| POST | `/images/resize` | 200 with a resized PNG or JPEG |
 | POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
 | GET | `/tasks/stats` | 200 with task counts and completion percentage |
@@ -109,6 +110,31 @@ curl --fail http://localhost:3000/qr-code \
 ```
 
 On success the response body is the PNG image with `Content-Type: image/png` and `Cache-Control: no-store`. Invalid input or malformed JSON returns HTTP 400, request bodies larger than 16 KB return HTTP 413, and unexpected generation failures return HTTP 500. Errors use the API's JSON `error` field.
+
+## Resize an image
+
+Send a `multipart/form-data` request with one `image` file and integer `width` and
+`height` fields from 1 to 2048 pixels. By default, the image scales to fit within
+the requested dimensions, preserving its aspect ratio to the nearest pixel.
+Set `preserveAspectRatio=false` to resize to the exact width and height.
+
+```sh
+curl --fail-with-body -F image=@photo.jpg -F width=800 -F height=600 \
+  http://localhost:3000/images/resize -o resized.jpg
+```
+
+The response contains the resized image in its original format with
+`Content-Type: image/png` or `image/jpeg`. The endpoint detects the format from
+the file contents and uses the FFmpeg binary provided by
+`@ffmpeg-installer/ffmpeg` for the server platform.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Missing or invalid multipart fields |
+| 413 | File exceeds 5 MiB or either input dimension exceeds 4096 pixels |
+| 415 | Request is not multipart or the file format is unsupported |
+| 422 | Image is unreadable or corrupt |
+| 500 | Image processing failed |
 
 ## Look up a country
 
