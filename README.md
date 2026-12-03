@@ -17,6 +17,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
+| GET | `/github/repos/:owner/:repo` | 200 with current public GitHub repository information |
 | GET | `/countries/:code` | 200 with country information |
 | POST | `/documents/markdown/pdf` | 200 with a downloadable Markdown PDF |
 | POST | `/images/resize` | 200 with a resized PNG or JPEG |
@@ -151,6 +152,30 @@ Malformed codes return HTTP 400 and codes absent from the dataset return HTTP 40
 The snapshot covers 250 countries and territories. It projects the February 25, 2026 REST Countries open-source snapshot onto the fields used by this endpoint. Population and currency data can age between updates. [Pinned source dataset](https://github.com/restcountries/restcountries/blob/ff97f12bb61f8cbc389228d53445f64102cc305f/src/main/resources/countriesV3.1.json) · [Dataset license (MPL 2.0)](assets/countries-LICENSE.txt)
 
 To refresh the snapshot, obtain a newer, redistributable dataset in the same REST Countries v3.1 format and run `node scripts/refresh-countries.mjs path/to/countriesV3.1.json`. Review the generated `src/countries.json` diff, update the source revision and date above, and run the checks before committing.
+
+## Look up a public GitHub repository
+
+```sh
+curl --fail-with-body http://localhost:3000/github/repos/octocat/Hello-World
+```
+
+Each request fetches current metadata from GitHub's public REST API. No credentials
+are required, and the endpoint sends `Cache-Control: no-store` on its responses.
+The JSON fields are `name`, `description`, `language`, `starCount`, `forkCount`,
+`openIssueCount`, `defaultBranch`, and `updatedAt` (GitHub's ISO 8601 timestamp).
+GitHub may return `null` for `description` and `language`. The open issue count
+uses GitHub's repository total, which includes open pull requests.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Invalid owner or repository name |
+| 404 | Repository missing or inaccessible via GitHub's public API |
+| 429 | GitHub rate limit reached. Wait for the interval indicated by `Retry-After` |
+| 502 | GitHub request failed or returned invalid data |
+| 504 | GitHub request exceeded the five-second deadline |
+
+GitHub CI runs a live integration test against `octocat/Hello-World`. To run it
+locally with network access, use `RUN_GITHUB_LIVE=1 npm run test:github-live`.
 
 ## Checks
 

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { generateTasksPdf } from './tasks-pdf.ts';
 import { generateMarkdownPdf } from './markdown-pdf.ts';
 import { getCountry } from './countries.ts';
+import { getGithubRepository } from './github-repository.ts';
 import { imageResize } from './image-resize.ts';
 
 type Task = { id: string; title: string; description?: string; completed: boolean };
@@ -54,6 +55,7 @@ export function createApp() {
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
   app.get('/countries/:code', getCountry);
+  app.get('/github/repos/:owner/:repo', getGithubRepository);
   app.post('/qr-code', async (req, res) => {
     const input = qrCodeSchema.safeParse(req.body);
     if (!input.success) {

@@ -11,6 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
+    "test:github-live": "node --test --test-name-pattern=\"live GitHub lookup\" test/github-repository.test.ts",
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
