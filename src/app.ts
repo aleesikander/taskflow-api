@@ -81,6 +81,21 @@ export function createApp() {
     });
   });
 
+  app.get('/tasks/stats', (_req, res) => {
+    const utcDay = new Date(Date.now());
+    const todayStart = utcDay.setUTCHours(0, 0, 0, 0);
+    const tomorrowStart = utcDay.setUTCDate(utcDay.getUTCDate() + 1);
+    const total = tasks.size;
+    let completed = 0;
+    let createdToday = 0;
+    for (const { task, createdAt } of tasks.values()) {
+      if (task.completed) completed++;
+      if (createdAt >= todayStart && createdAt < tomorrowStart) createdToday++;
+    }
+    const completionPercentage = total === 0 ? 0 : Math.round(completed / total * 10_000) / 100;
+    return res.json({ total, completed, pending: total - completed, completionPercentage, createdToday });
+  });
+
   app.get('/tasks/export/pdf', async (req, res) => {
     const selection = selectTasks(tasks.values(), req.query);
     if (!selection.ok) return res.status(400).json({ error: selection.error });
