@@ -17,6 +17,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
+| POST | `/currency/convert` | 200 with the converted amount and exchange rate |
 | POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
 | GET | `/tasks/export/pdf` | 200 with a downloadable task report |
@@ -99,6 +100,20 @@ curl --fail http://localhost:3000/qr-code \
 
 On success the response body is the PNG image with `Content-Type: image/png` and `Cache-Control: no-store`. Invalid input or malformed JSON returns HTTP 400, request bodies larger than 16 KB return HTTP 413, and unexpected generation failures return HTTP 500. Errors use the API's JSON `error` field.
 
+## Convert currency
+
+Send a JSON body with a finite, nonnegative numeric `amount` and three-letter currency codes in `from` and `to`. Codes are case-insensitive and surrounding whitespace is trimmed.
+
+```sh
+curl --fail http://localhost:3000/currency/convert \
+  -H 'Content-Type: application/json' \
+  -d '{"amount":10,"from":"EUR","to":"USD"}'
+```
+
+The response includes `amount`, normalized `from` and `to` codes, `convertedAmount`, `rate`, and the rate's publication `date` in `YYYY-MM-DD` format. The server multiplies the amount by the latest available reference rate using JavaScript numeric precision, without rounding to currency minor units. A same-currency conversion uses Frankfurter's identity rate. The upstream request sends only the currency codes. [Frankfurter API](https://frankfurter.dev/)
+
+Errors return a JSON `error` message. Invalid inputs, unsupported currencies, and numeric overflow return HTTP 400. An unavailable currency pair returns HTTP 422. Upstream failures and invalid upstream responses return HTTP 502. Upstream requests have a five-second deadline and timeouts return HTTP 504.
+
 ## Checks
 
 ```sh
@@ -109,3 +124,5 @@ npm run build
 ```
 
 GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` generates real PDF reports and extracts their text to verify the contents and pagination.
+
+GitHub CI also enables a live currency integration test with a sample amount of 10 and the public EUR/USD pair. Run it locally with `RUN_LIVE_FRANKFURTER_TEST=1 npm test`. No credentials are required.

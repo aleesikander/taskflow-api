@@ -22,4 +22,6 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+        env:
+          RUN_LIVE_FRANKFURTER_TEST: '1'
       - run: npm run build
