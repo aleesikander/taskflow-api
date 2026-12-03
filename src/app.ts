@@ -5,6 +5,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { generateTasksPdf } from './tasks-pdf.ts';
+import { convertCurrency } from './currency.ts';
 
 type Task = { id: string; title: string; description?: string; completed: boolean };
 type StoredTask = { task: Task; createdAt: number };
@@ -42,6 +43,7 @@ export function createApp() {
   app.use(express.json({ limit: '16kb' }));
 
   app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+  app.post('/currency/convert', convertCurrency);
   app.post('/qr-code', async (req, res) => {
     const input = qrCodeSchema.safeParse(req.body);
     if (!input.success) {

@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
 import type { AddressInfo } from 'node:net';
+import axios, { AxiosError, AxiosHeaders, CanceledError } from 'axios';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PNG } from 'pngjs';
 import PDFDocument from 'pdfkit';
@@ -56,6 +57,109 @@ test('health check responds and task list starts empty', async (t) => {
   const list = await request('/tasks');
   assert.equal(list.status, 200);
   assert.deepEqual(await list.json(), []);
+});
+
+test('converts currency using the matching Frankfurter rate', async (t) => {
+  const upstream = t.mock.method(axios, 'get', async (url: string) => {
+    assert.equal(url, 'https://api.frankfurter.dev/v2/rate/EUR/USD');
+    return { data: { base: 'EUR', quote: 'USD', rate: 1.25, date: '2026-01-15' } };
+  });
+  const request = await startApi(t);
+  for (const amount of [12.5, 0]) {
+    const response = await request('/currency/convert', json('POST', { amount, from: ' eur ', to: 'usd' }));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      amount, from: 'EUR', to: 'USD', convertedAmount: amount * 1.25, rate: 1.25, date: '2026-01-15',
+    });
+  }
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
+test('rejects invalid conversion inputs before calling Frankfurter', async (t) => {
+  const upstream = t.mock.method(axios, 'get');
+  const request = await startApi(t);
+  const valid = { amount: 10, from: 'EUR', to: 'USD' };
+  for (const body of [{}, { ...valid, amount: -1 }, { ...valid, amount: '10' },
+    { ...valid, amount: null }, { ...valid, from: 'EU' }, { ...valid, to: 'U/D' },
+    { ...valid, to: 123 }, { ...valid, rate: 2 }]) {
+    const response = await request('/currency/convert', json('POST', body));
+    assert.equal(response.status, 400);
+    assert.equal(typeof (await response.json()).error, 'string');
+  }
+  assert.equal(upstream.mock.callCount(), 0);
+});
+
+test('maps Frankfurter errors to JSON responses', async (t) => {
+  let upstreamStatus: number | undefined;
+  t.mock.method(axios, 'get', async () => {
+    const headers = new AxiosHeaders();
+    const response = upstreamStatus === undefined ? undefined : {
+      status: upstreamStatus, statusText: '', data: {}, headers, config: { headers },
+    };
+    throw new AxiosError('Upstream failure', undefined, undefined, undefined, response);
+  });
+  const request = await startApi(t);
+  for (const [status, expected, error] of [
+    [422, 400, 'Unsupported currency'],
+    [404, 422, 'Exchange rate unavailable for this currency pair'],
+    [429, 502, 'Exchange rate service unavailable'],
+    [500, 502, 'Exchange rate service unavailable'],
+    [undefined, 502, 'Exchange rate service unavailable'],
+  ] as const) {
+    upstreamStatus = status;
+    const response = await request('/currency/convert', json('POST', { amount: 10, from: 'EUR', to: 'USD' }));
+    assert.equal(response.status, expected);
+    assert.deepEqual(await response.json(), { error });
+  }
+});
+
+test('returns a gateway timeout when the Frankfurter deadline expires', async (t) => {
+  const timeout = t.mock.method(AbortSignal, 'timeout', (delay: number) => {
+    assert.equal(delay, 5000);
+    return AbortSignal.abort();
+  });
+  t.mock.method(axios, 'get', async (_url: string, options: { signal: AbortSignal }) => {
+    assert.equal(options.signal.aborted, true);
+    throw new CanceledError();
+  });
+  const request = await startApi(t);
+  const response = await request('/currency/convert', json('POST', { amount: 10, from: 'EUR', to: 'USD' }));
+  assert.equal(response.status, 504);
+  assert.deepEqual(await response.json(), { error: 'Exchange rate request timed out' });
+  assert.equal(timeout.mock.callCount(), 1);
+});
+
+test('rejects invalid upstream rates and conversion overflow', async (t) => {
+  const valid = { base: 'EUR', quote: 'USD', rate: 2, date: '2026-01-15' };
+  let data: unknown;
+  t.mock.method(axios, 'get', async () => ({ data }));
+  const request = await startApi(t);
+  const convert = (amount: number) => request('/currency/convert', json('POST', { amount, from: 'EUR', to: 'USD' }));
+  for (const invalid of [null, { ...valid, quote: 'GBP' }, { ...valid, rate: 0 }, { ...valid, date: '2026-02-30' }]) {
+    data = invalid;
+    const response = await convert(10);
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: 'Invalid response from exchange rate service' });
+  }
+  data = valid;
+  const response = await convert(Number.MAX_VALUE);
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { error: 'Converted amount is too large' });
+});
+
+test('converts currency with the live Frankfurter API', {
+  skip: process.env.RUN_LIVE_FRANKFURTER_TEST !== '1',
+}, async (t) => {
+  const request = await startApi(t);
+  const response = await request('/currency/convert', json('POST', { amount: 10, from: 'EUR', to: 'USD' }));
+  const result = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(result));
+  assert.equal(result.amount, 10);
+  assert.equal(result.from, 'EUR');
+  assert.equal(result.to, 'USD');
+  assert.ok(Number.isFinite(result.rate) && result.rate > 0);
+  assert.equal(result.convertedAmount, 10 * result.rate);
+  assert.match(result.date, /^\d{4}-\d{2}-\d{2}$/);
 });
 
 test('generates a PNG QR code that decodes to the submitted text', async (t) => {
