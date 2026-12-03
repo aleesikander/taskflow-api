@@ -22,4 +22,8 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
+      - name: Test live public GitHub repository lookup
+        run: npm run test:github-live
+        env:
+          RUN_GITHUB_LIVE: "1"
       - run: npm run build
