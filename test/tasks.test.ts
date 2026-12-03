@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
 import type { AddressInfo } from 'node:net';
-import axios, { AxiosError, AxiosHeaders, CanceledError, type AxiosRequestConfig } from 'axios';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PNG } from 'pngjs';
 import PDFDocument from 'pdfkit';
@@ -59,138 +58,55 @@ test('health check responds and task list starts empty', async (t) => {
   assert.deepEqual(await list.json(), []);
 });
 
-const canada = {
-  codes: { alpha_2: 'CA', alpha_3: 'CAN', ccn3: '124' },
-  names: { common: 'Canada', official: 'Canada' },
-  capitals: [{ name: 'Ottawa', primary: true }],
-  region: 'Americas',
-  population: 40_000_000,
-  currencies: [{ code: 'CAD', name: 'Canadian dollar', symbol: '$' }],
-};
-
-function setCountryKey(t: TestContext, value?: string) {
-  const previous = process.env.REST_COUNTRIES_API_KEY;
-  if (value === undefined) delete process.env.REST_COUNTRIES_API_KEY;
-  else process.env.REST_COUNTRIES_API_KEY = value;
-  t.after(() => {
-    if (previous === undefined) delete process.env.REST_COUNTRIES_API_KEY;
-    else process.env.REST_COUNTRIES_API_KEY = previous;
-  });
-}
-
-test('looks up alpha-2, alpha-3, and numeric country codes', async (t) => {
-  setCountryKey(t, 'test-only');
-  const upstream = t.mock.method(axios, 'get', async (url: string, options: AxiosRequestConfig) => {
-    assert.ok(url.startsWith('https://api.restcountries.com/countries/v5/codes.'));
-    assert.equal(options.headers?.Authorization, 'Bearer test-only');
-    return { data: { data: { objects: [canada] } } };
-  });
+test('returns the same country for alpha-2, alpha-3, and numeric aliases', async (t) => {
   const request = await startApi(t);
-  for (const [input, lookup] of [['ca', 'alpha_2/CA'], ['Can', 'alpha_3/CAN'], ['124', 'ccn3/124']] as const) {
-    const response = await request(`/countries/${input}`);
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {
-      name: 'Canada', capital: ['Ottawa'], region: 'Americas', population: 40_000_000,
-      currencies: canada.currencies,
-    });
-    const call = upstream.mock.calls.at(-1);
-    assert.equal(call?.arguments[0], `https://api.restcountries.com/countries/v5/codes.${lookup}`);
+  const response = await request('/countries/ca');
+  assert.equal(response.status, 200);
+  const canada = await response.json();
+  assert.deepEqual(canada, {
+    name: 'Canada', capital: ['Ottawa'], region: 'Americas', population: canada.population,
+    currencies: [{ code: 'CAD', name: 'Canadian dollar', symbol: '$' }],
+  });
+  assert.ok(Number.isSafeInteger(canada.population) && canada.population > 0);
+
+  for (const code of ['Can', '124']) {
+    const alias = await request(`/countries/${code}`);
+    assert.equal(alias.status, 200);
+    assert.deepEqual(await alias.json(), canada);
   }
-  assert.equal(upstream.mock.callCount(), 3);
+
+  const leadingZero = await request('/countries/004');
+  assert.equal(leadingZero.status, 200);
+  assert.equal((await leadingZero.json()).name, 'Afghanistan');
 });
 
-test('preserves all capitals and handles absent capitals and currencies', async (t) => {
-  setCountryKey(t, 'test-only');
-  let country: unknown = { ...canada, capitals: [{ name: 'Ottawa' }, { name: 'Other' }] };
-  t.mock.method(axios, 'get', async () => ({ data: { data: { objects: [country] } } }));
+test('returns all capitals and preserves empty capital and currency lists', async (t) => {
   const request = await startApi(t);
-  const multiple = await request('/countries/CA');
+  const multiple = await request('/countries/ZAF');
   assert.equal(multiple.status, 200);
-  assert.deepEqual((await multiple.json()).capital, ['Ottawa', 'Other']);
-  country = { ...canada, capitals: null, currencies: undefined };
-  const absent = await request('/countries/CA');
+  const { capital } = await multiple.json();
+  assert.deepEqual(new Set(capital), new Set(['Pretoria', 'Bloemfontein', 'Cape Town']));
+
+  const absent = await request('/countries/AQ');
   assert.equal(absent.status, 200);
-  const { capital, currencies } = await absent.json();
-  assert.deepEqual({ capital, currencies }, { capital: [], currencies: [] });
+  const { capital: emptyCapital, currencies } = await absent.json();
+  assert.deepEqual({ capital: emptyCapital, currencies }, { capital: [], currencies: [] });
 });
 
-test('rejects malformed country codes and reports missing configuration without calling upstream', async (t) => {
-  setCountryKey(t);
-  const upstream = t.mock.method(axios, 'get');
+test('distinguishes malformed and unknown country codes', async (t) => {
   const request = await startApi(t);
   for (const code of ['A', 'ABCD', 'A1', '12', '1234', 'C%2FA', '%20']) {
     const response = await request(`/countries/${code}`);
     assert.equal(response.status, 400, code);
+    assert.deepEqual(await response.json(), {
+      error: 'Provide an ISO alpha-2, alpha-3, or three-digit country code',
+    });
   }
-  const response = await request('/countries/CA');
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: 'Country lookup is not configured' });
-  assert.equal(upstream.mock.callCount(), 0);
-});
-
-test('handles missing countries and malformed or mismatched country data', async (t) => {
-  setCountryKey(t, 'test-only');
-  let objects: unknown[];
-  t.mock.method(axios, 'get', async () => ({ data: { data: { objects } } }));
-  const request = await startApi(t);
-  objects = [];
-  const missing = await request('/countries/ZZ');
-  assert.equal(missing.status, 404);
-  assert.deepEqual(await missing.json(), { error: 'Country not found' });
-  for (const invalid of [{ ...canada, population: -1 }, { ...canada, codes: { alpha_2: 'US' } }, null]) {
-    objects = [invalid];
-    const response = await request('/countries/CA');
-    assert.equal(response.status, 502);
-    assert.deepEqual(await response.json(), { error: 'Invalid response from country data service' });
+  for (const code of ['ZZ', 'ZZZ', '000']) {
+    const response = await request(`/countries/${code}`);
+    assert.equal(response.status, 404, code);
+    assert.deepEqual(await response.json(), { error: 'Country not found' });
   }
-});
-
-test('handles country lookup timeouts and upstream errors', async (t) => {
-  setCountryKey(t, 'test-only');
-  let timedOut = false;
-  let upstreamStatus: number | undefined;
-  t.mock.method(AbortSignal, 'timeout', (delay: number) => {
-    assert.equal(delay, 5000);
-    return timedOut ? AbortSignal.abort() : new AbortController().signal;
-  });
-  t.mock.method(axios, 'get', async (_url: string, options: { signal: AbortSignal }) => {
-    if (options.signal.aborted) throw new CanceledError();
-    const headers = new AxiosHeaders();
-    const response = upstreamStatus === undefined ? undefined : {
-      status: upstreamStatus, statusText: '', data: {}, headers, config: { headers },
-    };
-    throw new AxiosError('Upstream failure', undefined, undefined, undefined, response);
-  });
-  const request = await startApi(t);
-  for (const [status, expected, error] of [
-    [404, 404, 'Country not found'],
-    [401, 502, 'Country data service unavailable'],
-    [429, 502, 'Country data service unavailable'],
-    [undefined, 502, 'Country data service unavailable'],
-  ] as const) {
-    upstreamStatus = status;
-    const response = await request('/countries/CA');
-    assert.equal(response.status, expected);
-    assert.deepEqual(await response.json(), { error });
-  }
-  timedOut = true;
-  const timeout = await request('/countries/CA');
-  assert.equal(timeout.status, 504);
-  assert.deepEqual(await timeout.json(), { error: 'Country lookup timed out' });
-});
-
-test('retrieves Canada country information from the live REST Countries API', {
-  skip: process.env.RUN_LIVE_REST_COUNTRIES_TEST !== '1',
-}, async (t) => {
-  const request = await startApi(t);
-  const response = await request('/countries/CA');
-  const country = await response.json();
-  assert.equal(response.status, 200, JSON.stringify(country));
-  assert.equal(country.name, 'Canada');
-  assert.ok(country.capital.includes('Ottawa'));
-  assert.equal(country.region, 'Americas');
-  assert.ok(Number.isSafeInteger(country.population) && country.population > 0);
-  assert.ok(country.currencies.some(({ code }: { code: string }) => code === 'CAD'));
 });
 
 test('returns zero task statistics when there are no tasks', async (t) => {

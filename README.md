@@ -111,7 +111,7 @@ On success the response body is the PNG image with `Content-Type: image/png` and
 
 ## Look up a country
 
-Set the server's `REST_COUNTRIES_API_KEY` environment variable to a REST Countries v5 API key. Then call `GET /countries/:code` with an ISO 3166-1 alpha-2, alpha-3, or three-digit numeric code. Letter codes are case-insensitive. Preserve leading zeros in numeric codes. [REST Countries API docs](https://restcountries.com/docs/countries)
+Call `GET /countries/:code` with an ISO 3166-1 alpha-2, alpha-3, or three-digit numeric code. Letter codes are case-insensitive. Preserve leading zeros in numeric codes. Lookups use a bundled snapshot and require no API key or network connection.
 
 ```sh
 curl --fail http://localhost:3000/countries/CA
@@ -119,7 +119,11 @@ curl --fail http://localhost:3000/countries/CA
 
 The JSON response contains `name` (the common name), `capital` (an array of capital names), `region`, `population`, and `currencies` (an array of objects with `code`, `name`, and a `symbol` when provided). Missing capital or currency lists are returned as empty arrays.
 
-Errors use the JSON `error` field. Malformed codes return HTTP 400, unknown countries return HTTP 404, and missing server configuration returns HTTP 503. Upstream failures and invalid responses return HTTP 502. The upstream request has a five-second deadline and returns HTTP 504 if it times out.
+Malformed codes return HTTP 400 and codes absent from the dataset return HTTP 404. Both responses use the JSON `error` field.
+
+The snapshot covers 250 countries and territories. It projects the February 25, 2026 REST Countries open-source snapshot onto the fields used by this endpoint. Population and currency data can age between updates. [Pinned source dataset](https://github.com/restcountries/restcountries/blob/ff97f12bb61f8cbc389228d53445f64102cc305f/src/main/resources/countriesV3.1.json) · [Dataset license (MPL 2.0)](assets/countries-LICENSE.txt)
+
+To refresh the snapshot, obtain a newer, redistributable dataset in the same REST Countries v3.1 format and run `node scripts/refresh-countries.mjs path/to/countriesV3.1.json`. Review the generated `src/countries.json` diff, update the source revision and date above, and run the checks before committing.
 
 ## Checks
 
@@ -132,4 +136,4 @@ npm run build
 
 GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` generates real PDF reports and extracts their text to verify the contents and pagination.
 
-CI also calls the live REST Countries API using the published demo key and the public Canada code `CA`. This checks the provider's live Canada sample. Full country lookups require a regular API key. To run the live test locally with the public demo key, use `REST_COUNTRIES_API_KEY=rc_live_demo RUN_LIVE_REST_COUNTRIES_TEST=1 npm test`. [REST Countries demo documentation](https://restcountries.com/docs#authentication)
+Country lookup tests exercise the bundled snapshot through the HTTP endpoint in local runs and GitHub CI.
