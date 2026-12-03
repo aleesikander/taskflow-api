@@ -42,12 +42,18 @@ curl -i http://localhost:3000/tasks \
 | Parameter | Values | Default when omitted |
 | --- | --- | --- |
 | `completed` | `true` for completed tasks or `false` for incomplete tasks | Include both statuses |
+| `createdFrom` | Inclusive lower creation-date bound | No lower bound |
+| `createdTo` | Inclusive upper creation-date bound | No upper bound |
 | `sort` | `asc` for oldest first or `desc` for newest first, by creation time | Keep insertion order |
 
-Combine the parameters to filter and sort in the same request. Tasks with the same creation time keep their insertion order. Updating a task preserves its creation time. Empty, repeated, or unsupported values for either parameter return HTTP 400 with a JSON error.
+Creation bounds accept ISO calendar dates (`YYYY-MM-DD`) or timestamps with seconds and an explicit timezone, such as `2024-02-29T12:30:00Z` or `2024-02-29T12:30:00.500-05:00`. Timestamps may include one to three fractional second digits and are compared as absolute times. URL-encode a positive offset's `+` as `%2B`.
+
+A date-only `createdFrom` starts at midnight UTC. A date-only `createdTo` includes the entire UTC day. Use either bound on its own or both together. Empty, repeated, or invalid values and ranges whose lower bound is later than their upper bound return HTTP 400 with a JSON error.
+
+Combine date and completion filters to select tasks before sorting and pagination. Tasks with the same creation time keep their insertion order. Updating a task preserves its creation time.
 
 ```sh
-curl 'http://localhost:3000/tasks?completed=false&sort=desc'
+curl 'http://localhost:3000/tasks?completed=false&createdFrom=2024-02-01&createdTo=2024-02-29&sort=desc'
 ```
 
 ## Paginate tasks
@@ -71,7 +77,7 @@ The API filters and sorts before taking the requested page. The response contain
 
 `GET /tasks/export/pdf` downloads `tasks.pdf` as `application/pdf`. The report includes the title, description, completion status, and UTC creation date for each task. Missing or empty descriptions appear as a dash. An empty selection produces a valid report with an empty-state message.
 
-The export accepts the same optional `completed` and `sort` query parameters as the task list. Invalid values return HTTP 400 with the usual JSON error. Rendering failures return HTTP 500 with a JSON error.
+The export accepts the same optional `completed`, `createdFrom`, `createdTo`, and `sort` query parameters as the task list. Invalid values return HTTP 400 with the usual JSON error. Rendering failures return HTTP 500 with a JSON error.
 
 ```sh
 curl --fail 'http://localhost:3000/tasks/export/pdf?completed=false&sort=desc' \
