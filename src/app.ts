@@ -5,6 +5,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { generateTasksPdf } from './tasks-pdf.ts';
+import { generateMarkdownPdf } from './markdown-pdf.ts';
 import { getCountry } from './countries.ts';
 
 type Task = { id: string; title: string; description?: string; completed: boolean };
@@ -36,6 +37,14 @@ const qrCodeSchema = z.strictObject({
       && text === toUSVString(text)),
 });
 
+const maxMarkdownBytes = 12 * 1024;
+const markdownPdfSchema = z.strictObject({
+  markdown: z.string().refine((text) =>
+    text.trim().length > 0 && Buffer.byteLength(text, 'utf8') <= maxMarkdownBytes
+      && text === toUSVString(text) && !text.includes('\0')),
+});
+let activeMarkdownConversions = 0;
+
 export function createApp() {
   const app = express();
   const tasks = new Map<string, StoredTask>();
@@ -54,6 +63,30 @@ export function createApp() {
 
     const png = await QRCode.toBuffer(input.data.text);
     return res.type('png').set('Cache-Control', 'no-store').send(png);
+  });
+  app.post('/documents/markdown/pdf', async (req, res) => {
+    if (!req.is('application/json')) {
+      return res.status(415).json({ error: 'Use Content-Type: application/json' });
+    }
+    const input = markdownPdfSchema.safeParse(req.body);
+    if (!input.success) {
+      return res.status(400).json({
+        error: `Provide non-blank Markdown text up to ${maxMarkdownBytes} UTF-8 bytes in the markdown field`,
+      });
+    }
+    if (activeMarkdownConversions >= 2) {
+      return res.set('Retry-After', '1').status(503).json({ error: 'PDF converter is busy' });
+    }
+
+    activeMarkdownConversions++;
+    try {
+      const pdf = await generateMarkdownPdf(input.data.markdown);
+      return res.attachment('document.pdf').set('Cache-Control', 'no-store').send(pdf);
+    } catch {
+      return res.status(500).json({ error: 'Could not generate PDF' });
+    } finally {
+      activeMarkdownConversions--;
+    }
   });
   app.get('/tasks', (req, res) => {
     const selection = selectTasks(tasks.values(), req.query);

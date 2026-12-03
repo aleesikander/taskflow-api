@@ -18,6 +18,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
 | GET | `/countries/:code` | 200 with country information |
+| POST | `/documents/markdown/pdf` | 200 with a downloadable Markdown PDF |
 | POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
 | GET | `/tasks/stats` | 200 with task counts and completion percentage |
@@ -137,3 +138,35 @@ npm run build
 GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` generates real PDF reports and extracts their text to verify the contents and pagination.
 
 Country lookup tests exercise the bundled snapshot through the HTTP endpoint in local runs and GitHub CI.
+
+
+## Convert Markdown to PDF
+
+Send `POST /documents/markdown/pdf` with `Content-Type: application/json` and
+one `markdown` string field. The string must contain non-whitespace text and
+fit within 12,288 UTF-8 bytes. The complete JSON request is limited to 16 KiB.
+
+```sh
+curl --fail-with-body http://localhost:3000/documents/markdown/pdf \
+  -H 'Content-Type: application/json' \
+  --data-binary '{"markdown":"# Rover field notes\n\n**Trial complete.**\n\n- Checked the wheels\n- Recorded the results"}' \
+  --output document.pdf
+```
+
+A successful response downloads `document.pdf` with `Content-Type: application/pdf`
+and `Cache-Control: no-store`. The A4 layout supports headings, paragraphs,
+bold and italic text, ordered and unordered lists, and fenced code blocks.
+Long documents flow across pages automatically. Raw HTML is printed as text.
+Links and images display their labels, and the renderer runs without external
+resources.
+
+Errors return a JSON `error` message. Invalid input or malformed JSON returns
+400, an oversized request returns 413, and an unsupported content type returns
+415. A rendering failure returns 500. When two conversions are already in
+progress, the endpoint returns 503 with `Retry-After: 1`.
+
+Puppeteer installs Chrome for Testing during `npm ci`. Run the service and
+integration tests in an environment that supports sandboxed Chrome Headless
+Shell and has its system libraries installed. If browser downloads were skipped
+during installation, run `npx puppeteer browsers install chrome-headless-shell`
+before using the endpoint.

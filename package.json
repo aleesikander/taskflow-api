@@ -14,13 +14,17 @@
   "dependencies": {
     "date-fns": "^4.4.0",
     "express": "^5.1.0",
+    "marked": "4.3.0",
+    "md-to-pdf": "5.2.5",
     "pdfkit": "^0.21.0",
+    "puppeteer": "26.0.0",
     "qrcode": "^1.5.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@types/express": "^5.0.0",
+    "@types/marked": "^4.3.2",
     "@types/node": "^24.0.0",
     "@types/pdfkit": "^0.17.7",
     "@types/pngjs": "^6.0.5",

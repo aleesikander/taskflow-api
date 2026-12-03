@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PNG } from 'pngjs';
 import PDFDocument from 'pdfkit';
+import puppeteer from 'puppeteer';
 import QRCode from 'qrcode';
 import { createApp } from '../src/app.ts';
 
@@ -26,10 +27,12 @@ function json(method: string, body: unknown): RequestInit {
   return { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
 }
 
-async function readPdfText(response: Response) {
+async function readPdfText(response: Response, filename = 'tasks.pdf') {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'application/pdf');
-  assert.match(response.headers.get('content-disposition') ?? '', /^attachment; filename=(?:"tasks\.pdf"|tasks\.pdf)$/);
+  const disposition = response.headers.get('content-disposition');
+  assert.ok(disposition === `attachment; filename="${filename}"` ||
+    disposition === `attachment; filename=${filename}`);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const data = new Uint8Array(await response.arrayBuffer());
   assert.equal(Buffer.from(data.subarray(0, 5)).toString(), '%PDF-');
@@ -532,4 +535,89 @@ test('returns JSON errors for malformed, oversized and missing requests', async 
   const unknown = await request('/unknown');
   assert.equal(unknown.status, 404);
   assert.deepEqual(await unknown.json(), { error: 'Route not found' });
+});
+
+test('renders Markdown sections, emphasis, lists and code into a multipage PDF', async (t) => {
+  const request = await startApi(t);
+  const sections = Array.from({ length: 32 }, (_, index) =>
+    `## Field note ${index + 1}\n\nThe sample rover crossed a quiet gravel path during the morning trial.`);
+  const markdown = [
+    '# Sample rover report',
+    'A **bold observation** and an *italic note*.',
+    '- Inspect the wheels\n- Check the sensor',
+    '1. Start the trial\n2. Record the result',
+    '```js\nconst samples = [4, 8, 12];\n```',
+    ...sections,
+    '## End of sample report',
+  ].join('\n\n');
+
+  const response = await request('/documents/markdown/pdf', json('POST', { markdown }));
+  const output = await readPdfText(response, 'document.pdf');
+  const pages = output.split('\f');
+  assert.ok(pages.length > 1);
+  for (const expected of [
+    'Sample rover report', 'bold observation', 'italic note', 'Inspect the wheels',
+    'Check the sensor', 'Start the trial', 'Record the result',
+  ]) {
+    assert.ok(pages[0]?.includes(expected), `First page should contain "${expected}"`);
+  }
+  assert.match(pages[0] ?? '', /1\.\s+Start the trial[\s\S]*2\.\s+Record the result/);
+  assert.match((pages[0] ?? '').replace(/\s/g, ''), /constsamples=\[4,8,12\];/);
+  assert.doesNotMatch(pages[0] ?? '', /\*\*|`{3}/);
+  assert.match(output, /Field note 32[\s\S]*End of sample report/);
+  assert.match(pages.at(-1) ?? '', /End of sample report/);
+});
+
+test('renders HTML as text and preserves labels without loading linked content', async (t) => {
+  const request = await startApi(t);
+  const markdown = [
+    '# Sample document',
+    '<strong>Literal sample HTML</strong>',
+    '[Sample reference](https://example.invalid/reference)',
+    '![Sample diagram](https://example.invalid/diagram.png)',
+  ].join('\n\n');
+  const response = await request('/documents/markdown/pdf', json('POST', { markdown }));
+  const output = await readPdfText(response, 'document.pdf');
+  assert.match(output, /<strong>Literal sample HTML<\/strong>/);
+  assert.match(output, /Sample reference/);
+  assert.match(output, /Sample diagram/);
+});
+
+test('rejects invalid Markdown PDF request bodies', async (t) => {
+  const request = await startApi(t);
+  const path = '/documents/markdown/pdf';
+  for (const body of [
+    {}, { markdown: '' }, { markdown: ' \n\t' }, { markdown: 42 },
+    { markdown: '# Example', extra: true }, { markdown: 'é'.repeat(6145) },
+    { markdown: '\uD800' }, { markdown: 'Sample\0text' },
+  ]) {
+    const response = await request(path, json('POST', body));
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /Markdown text/);
+  }
+
+  const malformed = await request(path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"markdown":',
+  });
+  assert.equal(malformed.status, 400);
+  assert.deepEqual(await malformed.json(), { error: 'Malformed request' });
+
+  const oversized = await request(path, json('POST', { markdown: 'x'.repeat(17 * 1024) }));
+  assert.equal(oversized.status, 413);
+  assert.deepEqual(await oversized.json(), { error: 'Request body too large' });
+
+  const unsupported = await request(path, { method: 'POST', body: '# Sample text' });
+  assert.equal(unsupported.status, 415);
+  assert.deepEqual(await unsupported.json(), { error: 'Use Content-Type: application/json' });
+});
+
+
+test('returns a JSON error when the Markdown renderer fails to launch', async (t) => {
+  t.mock.method(puppeteer, 'launch', async () => {
+    throw new Error('Rendering failed');
+  });
+  const request = await startApi(t);
+  const response = await request('/documents/markdown/pdf', json('POST', { markdown: '# Sample' }));
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: 'Could not generate PDF' });
 });
