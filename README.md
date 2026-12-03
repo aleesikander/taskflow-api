@@ -17,6 +17,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | 200 with `{"status":"ok"}` |
+| GET | `/countries/:code` | 200 with country information |
 | POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
 | GET | `/tasks/stats` | 200 with task counts and completion percentage |
@@ -108,6 +109,22 @@ curl --fail http://localhost:3000/qr-code \
 
 On success the response body is the PNG image with `Content-Type: image/png` and `Cache-Control: no-store`. Invalid input or malformed JSON returns HTTP 400, request bodies larger than 16 KB return HTTP 413, and unexpected generation failures return HTTP 500. Errors use the API's JSON `error` field.
 
+## Look up a country
+
+Call `GET /countries/:code` with an ISO 3166-1 alpha-2, alpha-3, or three-digit numeric code. Letter codes are case-insensitive. Preserve leading zeros in numeric codes. Lookups use a bundled snapshot and require no API key or network connection.
+
+```sh
+curl --fail http://localhost:3000/countries/CA
+```
+
+The JSON response contains `name` (the common name), `capital` (an array of capital names), `region`, `population`, and `currencies` (an array of objects with `code`, `name`, and a `symbol` when provided). Missing capital or currency lists are returned as empty arrays.
+
+Malformed codes return HTTP 400 and codes absent from the dataset return HTTP 404. Both responses use the JSON `error` field.
+
+The snapshot covers 250 countries and territories. It projects the February 25, 2026 REST Countries open-source snapshot onto the fields used by this endpoint. Population and currency data can age between updates. [Pinned source dataset](https://github.com/restcountries/restcountries/blob/ff97f12bb61f8cbc389228d53445f64102cc305f/src/main/resources/countriesV3.1.json) · [Dataset license (MPL 2.0)](assets/countries-LICENSE.txt)
+
+To refresh the snapshot, obtain a newer, redistributable dataset in the same REST Countries v3.1 format and run `node scripts/refresh-countries.mjs path/to/countriesV3.1.json`. Review the generated `src/countries.json` diff, update the source revision and date above, and run the checks before committing.
+
 ## Checks
 
 ```sh
@@ -118,3 +135,5 @@ npm run build
 ```
 
 GitHub Actions runs these checks on pushes and pull requests using an Ubuntu runner. `npm test` generates real PDF reports and extracts their text to verify the contents and pagination.
+
+Country lookup tests exercise the bundled snapshot through the HTTP endpoint in local runs and GitHub CI.

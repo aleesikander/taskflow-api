@@ -58,6 +58,57 @@ test('health check responds and task list starts empty', async (t) => {
   assert.deepEqual(await list.json(), []);
 });
 
+test('returns the same country for alpha-2, alpha-3, and numeric aliases', async (t) => {
+  const request = await startApi(t);
+  const response = await request('/countries/ca');
+  assert.equal(response.status, 200);
+  const canada = await response.json();
+  assert.deepEqual(canada, {
+    name: 'Canada', capital: ['Ottawa'], region: 'Americas', population: canada.population,
+    currencies: [{ code: 'CAD', name: 'Canadian dollar', symbol: '$' }],
+  });
+  assert.ok(Number.isSafeInteger(canada.population) && canada.population > 0);
+
+  for (const code of ['Can', '124']) {
+    const alias = await request(`/countries/${code}`);
+    assert.equal(alias.status, 200);
+    assert.deepEqual(await alias.json(), canada);
+  }
+
+  const leadingZero = await request('/countries/004');
+  assert.equal(leadingZero.status, 200);
+  assert.equal((await leadingZero.json()).name, 'Afghanistan');
+});
+
+test('returns all capitals and preserves empty capital and currency lists', async (t) => {
+  const request = await startApi(t);
+  const multiple = await request('/countries/ZAF');
+  assert.equal(multiple.status, 200);
+  const { capital } = await multiple.json();
+  assert.deepEqual(new Set(capital), new Set(['Pretoria', 'Bloemfontein', 'Cape Town']));
+
+  const absent = await request('/countries/AQ');
+  assert.equal(absent.status, 200);
+  const { capital: emptyCapital, currencies } = await absent.json();
+  assert.deepEqual({ capital: emptyCapital, currencies }, { capital: [], currencies: [] });
+});
+
+test('distinguishes malformed and unknown country codes', async (t) => {
+  const request = await startApi(t);
+  for (const code of ['A', 'ABCD', 'A1', '12', '1234', 'C%2FA', '%20']) {
+    const response = await request(`/countries/${code}`);
+    assert.equal(response.status, 400, code);
+    assert.deepEqual(await response.json(), {
+      error: 'Provide an ISO alpha-2, alpha-3, or three-digit country code',
+    });
+  }
+  for (const code of ['ZZ', 'ZZZ', '000']) {
+    const response = await request(`/countries/${code}`);
+    assert.equal(response.status, 404, code);
+    assert.deepEqual(await response.json(), { error: 'Country not found' });
+  }
+});
+
 test('returns zero task statistics when there are no tasks', async (t) => {
   const request = await startApi(t);
   const response = await request('/tasks/stats');
