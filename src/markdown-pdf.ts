@@ -1,64 +1,147 @@
-import { defaultConfig } from 'md-to-pdf/dist/lib/config.js';
-import { getHtml } from 'md-to-pdf/dist/lib/get-html.js';
-import { Renderer } from 'marked';
-import puppeteer from 'puppeteer';
+import { buffer } from 'node:stream/consumers';
+import { fileURLToPath } from 'node:url';
+import { decodeHTMLStrict } from 'entities';
+import { marked, type MarkedToken, type Token } from 'marked';
+import PDFDocument from 'pdfkit';
 
-const printStyles = `
-  body {
-    color: #182332;
-    font: 11pt/1.55 Arial, sans-serif;
-    overflow-wrap: anywhere;
+const bodyFont = fileURLToPath(new URL('../assets/NotoSans-Regular.ttf', import.meta.url));
+const margin = 56;
+const bodySize = 11;
+const lineGap = 3;
+const bodyColor = '#182332';
+const headingColor = '#173d60';
+const headingSizes = [27, 19, 15, 13, 12, 11];
+
+type InlineStyle = { bold?: boolean; italic?: boolean; code?: boolean; strike?: boolean };
+type TextRun = { text: string; style: InlineStyle };
+
+function inlineRuns(tokens: Token[], style: InlineStyle = {}, literal = false): TextRun[] {
+  // The built-in lexer produces only Marked's standard tokens.
+  return (tokens as MarkedToken[]).flatMap((token): TextRun[] => {
+    switch (token.type) {
+      case 'strong': return inlineRuns(token.tokens, { ...style, bold: true }, literal);
+      case 'em': return inlineRuns(token.tokens, { ...style, italic: true }, literal);
+      case 'del': return inlineRuns(token.tokens, { ...style, strike: true }, literal);
+      case 'link': return inlineRuns(token.tokens, style, literal || Boolean(token.autolink));
+      case 'image': return inlineRuns(token.tokens, style, literal);
+      case 'codespan': return [{ text: token.text, style: { ...style, code: true } }];
+      case 'br': return [{ text: '\n', style }];
+      case 'checkbox': return [{ text: token.checked ? '[x] ' : '[ ] ', style }];
+      case 'text':
+        return [{
+          text: (literal || token.escaped ? token.text : decodeHTMLStrict(token.text))
+            .replace(/\n[ \t]*/g, ' '),
+          style,
+        }];
+      case 'escape':
+      case 'html': return [{ text: token.text, style }];
+      default: return [];
+    }
+  });
+}
+
+export function generateMarkdownPdf(markdown: string): Promise<Buffer> {
+  const tokens = marked.lexer(markdown);
+  const doc = new PDFDocument({
+    size: 'A4', margin, font: bodyFont, info: { Title: 'Markdown document' },
+  });
+  const right = doc.page.width - margin;
+
+  function fontFor({ text, style }: TextRun) {
+    return style.code && /^[\t\n -~]*$/.test(text) ? 'Courier' : bodyFont;
   }
-  h1, h2, h3, h4, h5, h6 {
-    color: #173d60;
-    line-height: 1.22;
-    margin: 1.25em 0 .45em;
-    break-after: avoid;
+
+  function keepSpace(height: number) {
+    if (doc.y > margin && doc.y + height > doc.page.height - margin) doc.addPage();
   }
-  h1 { font-size: 27pt; border-bottom: 1px solid #cbd7e2; padding-bottom: .25em; }
-  h2 { font-size: 18pt; }
-  h3 { font-size: 14pt; }
-  body > :first-child { margin-top: 0; }
-  p, ul, ol, pre { margin: 0 0 .85em; orphans: 3; widows: 3; }
-  li p { margin-bottom: .3em; }
-  code { font: 9.5pt/1.45 monospace; }
-  pre {
-    background: #f1f5f9;
-    border: 1px solid #dbe4ed;
-    border-radius: 4px;
-    padding: .75em 1em;
-    white-space: pre-wrap;
-  }
-`;
 
-export async function generateMarkdownPdf(markdown: string): Promise<Buffer> {
-  const renderer = new Renderer();
-  renderer.html = (source) => source.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  renderer.link = (_href, _title, text) => text;
-  renderer.image = (_href, _title, text) => text;
-
-  // Use md-to-pdf's renderer directly to skip front-matter parsing and its file server.
-  const html = getHtml(markdown, {
-    ...defaultConfig,
-    document_title: 'Markdown document',
-    marked_options: { renderer },
-  }).replace('<head>', `<head>
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-    <style>${printStyles}</style>`);
-
-  const browser = await puppeteer.launch({ headless: 'shell', timeout: 15_000 });
-  try {
-    const page = await browser.newPage();
-    await page.setJavaScriptEnabled(false);
-    await page.setContent(html, { waitUntil: 'load', timeout: 10_000 });
-    const pdf = await page.pdf({
-      format: 'A4',
-      margin: { top: '20mm', right: '20mm', bottom: '20mm', left: '20mm' },
-      printBackground: true,
-      timeout: 10_000,
+  function writeRuns(runs: TextRun[], x: number, size = bodySize, color = bodyColor, gap = 8) {
+    const visible = runs.filter(({ text }) => text.length > 0);
+    visible.forEach((run, index) => {
+      const { bold, italic, strike, code } = run.style;
+      // Apply emphasis to the embedded Unicode font, including Greek and Cyrillic text.
+      const ink = code ? '#324c66' : color;
+      doc.font(fontFor(run)).fontSize(size).fillColor(ink).strokeColor(ink).lineWidth(0.28);
+      const options = {
+        width: right - x, lineGap, continued: index < visible.length - 1,
+        fill: true, stroke: Boolean(bold), oblique: italic ? 12 : false, strike: Boolean(strike),
+      };
+      if (index === 0) doc.text(run.text, x, doc.y, options);
+      else doc.text(run.text, options);
     });
-    return Buffer.from(pdf);
-  } finally {
-    await browser.close();
+    if (visible.length > 0) doc.y += gap;
+  }
+
+  function render(blocks: Token[], x = margin, gap = 8) {
+    for (const token of blocks as MarkedToken[]) {
+      switch (token.type) {
+        case 'heading': {
+          const size = headingSizes[token.depth - 1] ?? bodySize;
+          const runs = inlineRuns(token.tokens, { bold: true });
+          const title = runs.map(({ text }) => text).join('');
+          doc.font(bodyFont).fontSize(size);
+          const height = doc.heightOfString(title, { width: right - x, lineGap });
+          keepSpace(height + (doc.y > margin ? 8 : 0) + 29);
+          if (doc.y > margin) doc.y += 8;
+          writeRuns(runs, x, size, headingColor, 6);
+          break;
+        }
+        case 'paragraph':
+        case 'text':
+          writeRuns(token.tokens ? inlineRuns(token.tokens) : inlineRuns([token]), x, bodySize, bodyColor, gap);
+          break;
+        case 'list': {
+          const start = token.start === '' ? 1 : token.start;
+          doc.font(bodyFont).fontSize(bodySize);
+          const markerWidth = token.ordered ? doc.widthOfString(`${start + token.items.length - 1}.`) + 8 : 16;
+          const itemX = Math.min(x + markerWidth, right - 120);
+          for (const [index, item] of token.items.entries()) {
+            doc.font(bodyFont).fontSize(bodySize).fillColor(headingColor);
+            keepSpace(doc.currentLineHeight(true) + lineGap);
+            const y = doc.y;
+            const marker = token.ordered ? `${start + index}.` : '•';
+            doc.text(marker, Math.min(x, itemX - markerWidth), y, { lineBreak: false });
+            doc.y = y;
+            render(item.tokens, itemX, token.loose ? gap : 3);
+            if (doc.y === y) doc.y += doc.currentLineHeight(true) + lineGap;
+          }
+          doc.y += gap;
+          break;
+        }
+        case 'code':
+          writeRuns([{ text: token.text.replaceAll('\t', '    '), style: { code: true } }],
+            Math.min(x + 12, right - 100), 9.5, bodyColor, gap + 4);
+          break;
+        case 'html':
+          writeRuns([{ text: token.text.trimEnd(), style: {} }], x, bodySize, bodyColor, gap);
+          break;
+        case 'blockquote':
+          render(token.tokens, Math.min(x + 16, right - 120), gap);
+          break;
+        case 'hr':
+          keepSpace(12);
+          doc.strokeColor('#cbd7e2').lineWidth(1).moveTo(x, doc.y + 4).lineTo(right, doc.y + 4).stroke();
+          doc.y += 12;
+          break;
+        case 'table':
+          for (const row of [token.header, ...token.rows]) {
+            const runs = row.flatMap((cell, index) => [
+              ...(index === 0 ? [] : [{ text: '  |  ', style: {} }]),
+              ...inlineRuns(cell.tokens, { bold: cell.header }),
+            ]);
+            writeRuns(runs, x);
+          }
+          break;
+      }
+    }
+  }
+
+  try {
+    render(tokens);
+    doc.end();
+    return buffer(doc);
+  } catch (error) {
+    doc.destroy();
+    throw error;
   }
 }

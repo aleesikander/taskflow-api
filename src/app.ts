@@ -43,7 +43,6 @@ const markdownPdfSchema = z.strictObject({
     text.trim().length > 0 && Buffer.byteLength(text, 'utf8') <= maxMarkdownBytes
       && text === toUSVString(text) && !text.includes('\0')),
 });
-let activeMarkdownConversions = 0;
 
 export function createApp() {
   const app = express();
@@ -74,18 +73,11 @@ export function createApp() {
         error: `Provide non-blank Markdown text up to ${maxMarkdownBytes} UTF-8 bytes in the markdown field`,
       });
     }
-    if (activeMarkdownConversions >= 2) {
-      return res.set('Retry-After', '1').status(503).json({ error: 'PDF converter is busy' });
-    }
-
-    activeMarkdownConversions++;
     try {
       const pdf = await generateMarkdownPdf(input.data.markdown);
       return res.attachment('document.pdf').set('Cache-Control', 'no-store').send(pdf);
     } catch {
       return res.status(500).json({ error: 'Could not generate PDF' });
-    } finally {
-      activeMarkdownConversions--;
     }
   });
   app.get('/tasks', (req, res) => {

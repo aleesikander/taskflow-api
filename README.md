@@ -162,11 +162,7 @@ resources.
 
 Errors return a JSON `error` message. Invalid input or malformed JSON returns
 400, an oversized request returns 413, and an unsupported content type returns
-415. A rendering failure returns 500. When two conversions are already in
-progress, the endpoint returns 503 with `Retry-After: 1`.
+415. A rendering failure returns 500.
 
-Puppeteer installs Chrome for Testing during `npm ci`. Run the service and
-integration tests in an environment that supports sandboxed Chrome Headless
-Shell and has its system libraries installed. If browser downloads were skipped
-during installation, run `npx puppeteer browsers install chrome-headless-shell`
-before using the endpoint.
+The converter uses Marked for Markdown parsing and PDFKit for rendering. Fonts
+are bundled with the application, and conversion runs in the Node.js process.

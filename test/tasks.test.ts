@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PNG } from 'pngjs';
 import PDFDocument from 'pdfkit';
-import puppeteer from 'puppeteer';
 import QRCode from 'qrcode';
 import { createApp } from '../src/app.ts';
 
@@ -36,7 +36,8 @@ async function readPdfText(response: Response, filename = 'tasks.pdf') {
   assert.equal(response.headers.get('cache-control'), 'no-store');
   const data = new Uint8Array(await response.arrayBuffer());
   assert.equal(Buffer.from(data.subarray(0, 5)).toString(), '%PDF-');
-  const loading = getDocument({ data });
+  const standardFontDataUrl = fileURLToPath(new URL('./standard_fonts/', import.meta.resolve('pdfjs-dist/package.json')));
+  const loading = getDocument({ data, standardFontDataUrl });
   try {
     const pdf = await loading.promise;
     const pages = [];
@@ -568,6 +569,23 @@ test('renders Markdown sections, emphasis, lists and code into a multipage PDF',
   assert.match(pages.at(-1) ?? '', /End of sample report/);
 });
 
+test('preserves nested lists, Unicode and a code block that spans pages', async (t) => {
+  const request = await startApi(t);
+  const code = Array.from({ length: 120 }, (_, index) => `  sample(${index + 1});`).join('\n');
+  const markdown = [
+    '# Café field notes',
+    '0. Sample route\n   - Check **Μήλο** &amp; *thé*',
+    `\`\`\`js\n${code}\n\`\`\``,
+    'Final reading recorded.',
+  ].join('\n\n');
+  const response = await request('/documents/markdown/pdf', json('POST', { markdown }));
+  const pages = (await readPdfText(response, 'document.pdf')).split('\f');
+  assert.ok(pages.length > 1);
+  assert.match(pages[0] ?? '', /Café field notes[\s\S]*0\.\s+Sample route[\s\S]*Check Μήλο & thé/);
+  assert.match(pages[0] ?? '', /sample\(1\);/);
+  assert.match(pages.at(-1) ?? '', /sample\(120\);[\s\S]*Final reading recorded/);
+});
+
 test('renders HTML as text and preserves labels without loading linked content', async (t) => {
   const request = await startApi(t);
   const markdown = [
@@ -612,8 +630,8 @@ test('rejects invalid Markdown PDF request bodies', async (t) => {
 });
 
 
-test('returns a JSON error when the Markdown renderer fails to launch', async (t) => {
-  t.mock.method(puppeteer, 'launch', async () => {
+test('returns a JSON error when the Markdown renderer fails', async (t) => {
+  t.mock.method(PDFDocument.prototype, 'heightOfString', () => {
     throw new Error('Rendering failed');
   });
   const request = await startApi(t);
