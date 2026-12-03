@@ -230,20 +230,76 @@ test('returns a JSON error when PDF generation fails', async (t) => {
   assert.deepEqual(await response.json(), { error: 'Internal server error' });
 });
 
+test('filters by inclusive UTC creation dates and timestamp bounds', async (t) => {
+  const request = await startApi(t);
+  let createdAt = 0;
+  t.mock.method(Date, 'now', () => createdAt);
+  const tasks = [];
+  for (const [title, timestamp] of [
+    ['Before', '2024-02-28T23:59:59.999Z'],
+    ['Start', '2024-02-29T00:00:00.000Z'],
+    ['End', '2024-02-29T23:59:59.999Z'],
+    ['After', '2024-03-01T00:00:00.000Z'],
+  ] as const) {
+    createdAt = Date.parse(timestamp);
+    const response = await request('/tasks', json('POST', { title }));
+    assert.equal(response.status, 201);
+    tasks.push(await response.json());
+  }
+
+  for (const [query, expected] of [
+    ['createdFrom=2024-02-29&createdTo=2024-02-29', tasks.slice(1, 3)],
+    ['createdFrom=2024-02-29', tasks.slice(1)],
+    ['createdTo=2024-02-29', tasks.slice(0, 3)],
+    ['createdFrom=2024-02-29T01:00:00%2B01:00&createdTo=2024-02-29T00:00:00Z', tasks.slice(1, 2)],
+    ['createdTo=2024-02-28T22:59:59.999-01:00', tasks.slice(0, 1)],
+    ['createdFrom=2024-03-02', []],
+  ] as const) {
+    const response = await request(`/tasks?${query}`);
+    assert.equal(response.status, 200, query);
+    assert.deepEqual(await response.json(), expected, query);
+  }
+
+  const report = await readPdfText(await request('/tasks/export/pdf?createdFrom=2024-03-01'));
+  assert.match(report, /After/);
+  assert.doesNotMatch(report, /Before|Start|End/);
+});
+
+test('rejects invalid, repeated and reversed creation date bounds', async (t) => {
+  const request = await startApi(t);
+  for (const parameter of ['createdFrom', 'createdTo']) {
+    for (const value of ['', '2024', '2024-02-30', '2023-02-29', '2024-13-01', '2024-02-29%0A',
+      '2024-02-29T12:00:00', '2024-02-29T24:00:00Z', '2024-02-29T12:00:00%2B99:00',
+      `2024-02-29&${parameter}=2024-02-29`]) {
+      const query = `${parameter}=${value}`;
+      const response = await request(`/tasks?${query}`);
+      assert.equal(response.status, 400, query);
+      assert.deepEqual(await response.json(), {
+        error: `${parameter} must be a valid ISO date or timestamp with a timezone`,
+      }, query);
+    }
+  }
+  const reversed = await request('/tasks?createdFrom=2024-03-01&createdTo=2024-02-29');
+  assert.equal(reversed.status, 400);
+  assert.deepEqual(await reversed.json(), { error: 'createdFrom must be on or before createdTo' });
+});
+
 test('paginates after filtering and sorting and preserves the unpaginated response', async (t) => {
   const request = await startApi(t);
-  let createdAt = 1000;
+  let createdAt = Date.parse('2024-02-28T23:59:58Z');
   t.mock.method(Date, 'now', () => createdAt);
   const completed = [];
-  for (const [title, done] of [['First', true], ['Excluded', false], ['Second', true], ['Third', true]] as const) {
+  for (const [title, done] of [
+    ['Outside range', true], ['First', true], ['Incomplete', false], ['Second', true], ['Third', true],
+  ] as const) {
     createdAt += 1000;
     const response = await request('/tasks', json('POST', { title, completed: done }));
     assert.equal(response.status, 201);
     const task = await response.json();
-    if (done) completed.push(task);
+    if (done && title !== 'Outside range') completed.push(task);
   }
 
-  const selection = '/tasks?completed=true&sort=desc';
+  const selection = '/tasks?completed=true&sort=desc&createdFrom=2024-02-29&createdTo=2024-02-29';
   const sorted = [...completed].reverse();
   assert.deepEqual(await (await request(selection)).json(), sorted);
 

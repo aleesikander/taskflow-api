@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "date-fns": "^4.4.0",
     "express": "^5.1.0",
     "pdfkit": "^0.21.0",
     "qrcode": "^1.5.4",

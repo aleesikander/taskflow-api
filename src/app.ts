@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { toUSVString } from 'node:util';
+import { compareAsc, isValid, parseISO } from 'date-fns';
 import express, { type ErrorRequestHandler } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
@@ -20,6 +21,9 @@ const updateTaskSchema = createTaskSchema
     title !== undefined || description !== undefined || completed !== undefined);
 const completedQuerySchema = z.enum(['true', 'false']).optional();
 const sortQuerySchema = z.enum(['asc', 'desc']).optional();
+const creationDatePattern =
+  /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?(?![\s\S])/;
+const creationDateQuerySchema = z.string().regex(creationDatePattern).optional();
 const positiveIntegerQuerySchema = z.string().min(1).refine((value) => !/\D/.test(value))
   .transform(Number).pipe(z.int().positive());
 const pageQuerySchema = positiveIntegerQuerySchema.default(1);
@@ -139,7 +143,9 @@ export function createApp() {
   return app;
 }
 
-function selectTasks(tasks: Iterable<StoredTask>, { completed, sort }: Record<string, unknown>) {
+function selectTasks(
+  tasks: Iterable<StoredTask>, { completed, sort, createdFrom, createdTo }: Record<string, unknown>,
+) {
   const completedFilter = completedQuerySchema.safeParse(completed);
   if (!completedFilter.success) {
     return { ok: false, error: 'completed must be true or false' } as const;
@@ -149,13 +155,38 @@ function selectTasks(tasks: Iterable<StoredTask>, { completed, sort }: Record<st
     return { ok: false, error: 'sort must be asc or desc' } as const;
   }
 
+  const from = parseCreationBound(createdFrom, 'T00:00:00.000Z');
+  if (from === null) {
+    return { ok: false, error: 'createdFrom must be a valid ISO date or timestamp with a timezone' } as const;
+  }
+  const to = parseCreationBound(createdTo, 'T23:59:59.999Z');
+  if (to === null) {
+    return { ok: false, error: 'createdTo must be a valid ISO date or timestamp with a timezone' } as const;
+  }
+  if (from !== undefined && to !== undefined && compareAsc(from, to) > 0) {
+    return { ok: false, error: 'createdFrom must be on or before createdTo' } as const;
+  }
+
   let results = [...tasks];
   if (completedFilter.data !== undefined) {
     results = results.filter(({ task }) => task.completed === (completedFilter.data === 'true'));
+  }
+  if (from !== undefined || to !== undefined) {
+    results = results.filter(({ createdAt }) =>
+      (from === undefined || compareAsc(createdAt, from) >= 0)
+      && (to === undefined || compareAsc(createdAt, to) <= 0));
   }
   if (sortOrder.data !== undefined) {
     const direction = sortOrder.data === 'asc' ? 1 : -1;
     results.sort((a, b) => direction * (a.createdAt - b.createdAt));
   }
   return { ok: true, tasks: results } as const;
+}
+
+function parseCreationBound(value: unknown, utcTime: string) {
+  const input = creationDateQuerySchema.safeParse(value);
+  if (!input.success) return null;
+  if (input.data === undefined) return undefined;
+  const date = parseISO(input.data.length === 10 ? input.data + utcTime : input.data);
+  return isValid(date) ? date : null;
 }
