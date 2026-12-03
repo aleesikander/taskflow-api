@@ -230,6 +230,63 @@ test('returns a JSON error when PDF generation fails', async (t) => {
   assert.deepEqual(await response.json(), { error: 'Internal server error' });
 });
 
+test('paginates after filtering and sorting and preserves the unpaginated response', async (t) => {
+  const request = await startApi(t);
+  let createdAt = 1000;
+  t.mock.method(Date, 'now', () => createdAt);
+  const completed = [];
+  for (const [title, done] of [['First', true], ['Excluded', false], ['Second', true], ['Third', true]] as const) {
+    createdAt += 1000;
+    const response = await request('/tasks', json('POST', { title, completed: done }));
+    assert.equal(response.status, 201);
+    const task = await response.json();
+    if (done) completed.push(task);
+  }
+
+  const selection = '/tasks?completed=true&sort=desc';
+  const sorted = [...completed].reverse();
+  assert.deepEqual(await (await request(selection)).json(), sorted);
+
+  for (const [query, page, limit, totalPages, tasks] of [
+    ['limit=2', 1, 2, 2, sorted.slice(0, 2)],
+    ['page=2&limit=2', 2, 2, 2, sorted.slice(2)],
+    ['page=3&limit=2', 3, 2, 2, []],
+    ['page=9007199254740991&limit=100', Number.MAX_SAFE_INTEGER, 100, 1, []],
+    ['page=1', 1, 20, 1, sorted],
+  ] as const) {
+    const response = await request(`${selection}&${query}`);
+    assert.equal(response.status, 200, query);
+    assert.deepEqual(await response.json(), {
+      tasks, pagination: { page, limit, total: 3, totalPages },
+    }, query);
+  }
+});
+
+test('returns zero totals for an empty paginated task list', async (t) => {
+  const request = await startApi(t);
+  const response = await request('/tasks?page=2');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    tasks: [], pagination: { page: 2, limit: 20, total: 0, totalPages: 0 },
+  });
+});
+
+test('rejects invalid and repeated pagination parameters', async (t) => {
+  const request = await startApi(t);
+  for (const [parameter, outOfRange, error] of [
+    ['page', '9007199254740992', 'page must be a positive safe integer'],
+    ['limit', '101', 'limit must be an integer between 1 and 100'],
+  ] as const) {
+    for (const value of ['', '0', '-1', '1.5', '1e1', '%201', '1%0A', 'abc',
+      `1&${parameter}=1`, outOfRange]) {
+      const query = `${parameter}=${value}`;
+      const response = await request(`/tasks?${query}`);
+      assert.equal(response.status, 400, query);
+      assert.deepEqual(await response.json(), { error }, query);
+    }
+  }
+});
+
 test('rejects invalid and repeated task list parameters', async (t) => {
   const request = await startApi(t);
   for (const [parameter, invalidValues, error] of [
