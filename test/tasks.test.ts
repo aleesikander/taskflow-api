@@ -124,6 +124,16 @@ test('creates, lists, retrieves, updates and deletes a task', async (t) => {
   assert.deepEqual(await (await request('/tasks')).json(), []);
 });
 
+test('rejects creating a second task with the same title', async (t) => {
+  const request = await startApi(t);
+  const body = { title: 'Write release notes' };
+  const first = await request('/tasks', json('POST', body));
+  assert.equal(first.status, 201);
+
+  const duplicate = await request('/tasks', json('POST', body));
+  assert.equal(duplicate.status, 409);
+});
+
 test('filters by completion and sorts by creation time', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 1_000 });
   const request = await startApi(t);
