@@ -19,6 +19,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 | GET | `/health` | 200 with `{"status":"ok"}` |
 | POST | `/qr-code` | 200 with a QR code as a PNG image |
 | GET | `/tasks` | 200 with the task list |
+| GET | `/tasks/stats` | 200 with task counts and completion percentage |
 | GET | `/tasks/export/pdf` | 200 with a downloadable task report |
 | POST | `/tasks` | 201 with the created task and its location |
 | GET | `/tasks/:id` | 200 with the requested task |
@@ -72,6 +73,14 @@ curl 'http://localhost:3000/tasks?completed=false&sort=desc&page=2&limit=20'
 ```
 
 The API filters and sorts before taking the requested page. The response contains `tasks` and a `pagination` object with `page`, `limit`, `total` (the number of matching tasks), and `totalPages`. A page beyond the last page returns HTTP 200 with an empty `tasks` array and the same totals. When no tasks match, `total` and `totalPages` are both zero.
+
+## Task statistics
+
+`GET /tasks/stats` summarizes all stored tasks. It returns `total`, `completed`, `pending` (incomplete tasks), and `completionPercentage` (0 to 100, rounded to two decimal places). When there are no tasks, all values are zero.
+
+```json
+{"total":3,"completed":1,"pending":2,"completionPercentage":33.33}
+```
 
 ## Export tasks to PDF
 

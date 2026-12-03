@@ -58,6 +58,36 @@ test('health check responds and task list starts empty', async (t) => {
   assert.deepEqual(await list.json(), []);
 });
 
+test('returns zero task statistics when there are no tasks', async (t) => {
+  const request = await startApi(t);
+  const response = await request('/tasks/stats');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { total: 0, completed: 0, pending: 0, completionPercentage: 0 });
+});
+
+test('reports task statistics and reflects updates and deletions', async (t) => {
+  const request = await startApi(t);
+  const tasks = [];
+  for (const [title, completed] of [['First', true], ['Second', false], ['Third', false]] as const) {
+    const response = await request('/tasks', json('POST', { title, completed }));
+    assert.equal(response.status, 201);
+    tasks.push(await response.json());
+  }
+
+  const before = await request('/tasks/stats');
+  assert.equal(before.status, 200);
+  assert.deepEqual(await before.json(), { total: 3, completed: 1, pending: 2, completionPercentage: 33.33 });
+
+  const updated = await request(`/tasks/${tasks[1].id}`, json('PATCH', { completed: true }));
+  assert.equal(updated.status, 200);
+  const deleted = await request(`/tasks/${tasks[2].id}`, { method: 'DELETE' });
+  assert.equal(deleted.status, 204);
+
+  const after = await request('/tasks/stats');
+  assert.equal(after.status, 200);
+  assert.deepEqual(await after.json(), { total: 2, completed: 2, pending: 0, completionPercentage: 100 });
+});
+
 test('generates a PNG QR code that decodes to the submitted text', async (t) => {
   const request = await startApi(t);
   for (const text of ['  Taskflow — café 🌍  ', 'é'.repeat(512)]) {
