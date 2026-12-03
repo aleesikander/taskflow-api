@@ -360,6 +360,12 @@ test('rejects invalid and repeated task list parameters', async (t) => {
   assert.deepEqual(await (await request('/tasks?completed=true&sort=asc')).json(), []);
 });
 
+test('rejects a task title containing an embedded NUL character', async (t) => {
+  const request = await startApi(t);
+  const response = await request('/tasks', json('POST', { title: 'Before\u0000After' }));
+  assert.equal(response.status, 400);
+});
+
 test('rejects invalid create and update requests without changing stored tasks', async (t) => {
   const request = await startApi(t);
   for (const body of [{}, { completed: true }, { title: ' ' }, { title: 'a'.repeat(201) }, { title: 42 },
