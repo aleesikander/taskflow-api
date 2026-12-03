@@ -20,6 +20,10 @@ const updateTaskSchema = createTaskSchema
     title !== undefined || description !== undefined || completed !== undefined);
 const completedQuerySchema = z.enum(['true', 'false']).optional();
 const sortQuerySchema = z.enum(['asc', 'desc']).optional();
+const positiveIntegerQuerySchema = z.string().min(1).refine((value) => !/\D/.test(value))
+  .transform(Number).pipe(z.int().positive());
+const pageQuerySchema = positiveIntegerQuerySchema.default(1);
+const limitQuerySchema = positiveIntegerQuerySchema.pipe(z.number().max(100)).default(20);
 const maxQrTextBytes = 1024;
 const qrCodeSchema = z.strictObject({
   text: z.string().refine((text) =>
@@ -48,7 +52,29 @@ export function createApp() {
   app.get('/tasks', (req, res) => {
     const selection = selectTasks(tasks.values(), req.query);
     if (!selection.ok) return res.status(400).json({ error: selection.error });
-    return res.json(selection.tasks.map(({ task }) => task));
+    const { page, limit } = req.query;
+    if (page === undefined && limit === undefined) {
+      return res.json(selection.tasks.map(({ task }) => task));
+    }
+
+    const parsedPage = pageQuerySchema.safeParse(page);
+    if (!parsedPage.success) {
+      return res.status(400).json({ error: 'page must be a positive safe integer' });
+    }
+    const parsedLimit = limitQuerySchema.safeParse(limit);
+    if (!parsedLimit.success) {
+      return res.status(400).json({ error: 'limit must be an integer between 1 and 100' });
+    }
+
+    const pageNumber = parsedPage.data;
+    const pageSize = parsedLimit.data;
+    const total = selection.tasks.length;
+    const totalPages = Math.ceil(total / pageSize);
+    const offset = pageNumber <= totalPages ? (pageNumber - 1) * pageSize : total;
+    return res.json({
+      tasks: selection.tasks.slice(offset, offset + pageSize).map(({ task }) => task),
+      pagination: { page: pageNumber, limit: pageSize, total, totalPages },
+    });
   });
 
   app.get('/tasks/export/pdf', async (req, res) => {

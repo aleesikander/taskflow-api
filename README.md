@@ -27,7 +27,7 @@ The server listens on port 3000 by default. Set `PORT` to use a different port.
 
 Send create and update bodies as JSON. A task has a generated UUID, a title of 1–200 characters after trimming, an optional `description` of up to 2,000 characters after trimming, and a Boolean `completed` field that defaults to `false`. Create requests require a title. Update requests require at least one of `title`, `description`, and `completed`. Use an empty string to clear a description. Errors return a JSON object with an `error` message. Invalid input returns 400 and missing tasks return 404.
 
-Zod validates task request bodies and the `completed` and `sort` query parameters. Extra fields in create and update bodies return HTTP 400 with `{"error":"Invalid task fields"}`. The task list ignores unrelated query parameters.
+Zod validates task request bodies and the task list query parameters. Extra fields in create and update bodies return HTTP 400 with `{"error":"Invalid task fields"}`. The task list ignores unrelated query parameters.
 
 ```sh
 curl -i http://localhost:3000/tasks \
@@ -37,7 +37,7 @@ curl -i http://localhost:3000/tasks \
 
 ## Filter and sort tasks
 
-`GET /tasks` accepts two optional query parameters. Each can appear once.
+`GET /tasks` accepts the following optional filtering and sorting parameters. Each can appear once.
 
 | Parameter | Values | Default when omitted |
 | --- | --- | --- |
@@ -49,6 +49,23 @@ Combine the parameters to filter and sort in the same request. Tasks with the sa
 ```sh
 curl 'http://localhost:3000/tasks?completed=false&sort=desc'
 ```
+
+## Paginate tasks
+
+Use `page` or `limit` to enable pagination on `GET /tasks`. Omit both to receive the existing JSON array.
+
+| Parameter | Values | Default when omitted |
+| --- | --- | --- |
+| `page` | Base-10 integer from 1 to 9,007,199,254,740,991 | 1 |
+| `limit` | Base-10 integer from 1 to 100 | 20 |
+
+Each parameter can appear once. Empty, repeated, or invalid values return HTTP 400 with a JSON error.
+
+```sh
+curl 'http://localhost:3000/tasks?completed=false&sort=desc&page=2&limit=20'
+```
+
+The API filters and sorts before taking the requested page. The response contains `tasks` and a `pagination` object with `page`, `limit`, `total` (the number of matching tasks), and `totalPages`. A page beyond the last page returns HTTP 200 with an empty `tasks` array and the same totals. When no tasks match, `total` and `totalPages` are both zero.
 
 ## Export tasks to PDF
 
