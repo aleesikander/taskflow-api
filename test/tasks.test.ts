@@ -62,10 +62,13 @@ test('returns zero task statistics when there are no tasks', async (t) => {
   const request = await startApi(t);
   const response = await request('/tasks/stats');
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { total: 0, completed: 0, pending: 0, completionPercentage: 0 });
+  assert.deepEqual(await response.json(), {
+    total: 0, completed: 0, pending: 0, completionPercentage: 0, createdToday: 0,
+  });
 });
 
 test('reports task statistics and reflects updates and deletions', async (t) => {
+  t.mock.method(Date, 'now', () => Date.parse('2024-02-29T12:00:00Z'));
   const request = await startApi(t);
   const tasks = [];
   for (const [title, completed] of [['First', true], ['Second', false], ['Third', false]] as const) {
@@ -76,7 +79,9 @@ test('reports task statistics and reflects updates and deletions', async (t) => 
 
   const before = await request('/tasks/stats');
   assert.equal(before.status, 200);
-  assert.deepEqual(await before.json(), { total: 3, completed: 1, pending: 2, completionPercentage: 33.33 });
+  assert.deepEqual(await before.json(), {
+    total: 3, completed: 1, pending: 2, completionPercentage: 33.33, createdToday: 3,
+  });
 
   const updated = await request(`/tasks/${tasks[1].id}`, json('PATCH', { completed: true }));
   assert.equal(updated.status, 200);
@@ -85,7 +90,38 @@ test('reports task statistics and reflects updates and deletions', async (t) => 
 
   const after = await request('/tasks/stats');
   assert.equal(after.status, 200);
-  assert.deepEqual(await after.json(), { total: 2, completed: 2, pending: 0, completionPercentage: 100 });
+  assert.deepEqual(await after.json(), {
+    total: 2, completed: 2, pending: 0, completionPercentage: 100, createdToday: 2,
+  });
+});
+
+test('counts tasks created today from UTC midnight up to the next UTC midnight', async (t) => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now);
+  const request = await startApi(t);
+  for (const timestamp of [
+    '2024-02-28T23:59:59.999Z',
+    '2024-02-29T00:00:00.000Z',
+    '2024-02-29T23:59:59.999Z',
+    '2024-03-01T00:00:00.000Z',
+  ]) {
+    now = Date.parse(timestamp);
+    assert.equal((await request('/tasks', json('POST', { title: timestamp }))).status, 201);
+  }
+
+  now = Date.parse('2024-02-29T23:59:59.999Z');
+  const beforeMidnight = await request('/tasks/stats');
+  assert.equal(beforeMidnight.status, 200);
+  assert.deepEqual(await beforeMidnight.json(), {
+    total: 4, completed: 0, pending: 4, completionPercentage: 0, createdToday: 2,
+  });
+
+  now = Date.parse('2024-03-01T00:00:00.000Z');
+  const atMidnight = await request('/tasks/stats');
+  assert.equal(atMidnight.status, 200);
+  assert.deepEqual(await atMidnight.json(), {
+    total: 4, completed: 0, pending: 4, completionPercentage: 0, createdToday: 1,
+  });
 });
 
 test('generates a PNG QR code that decodes to the submitted text', async (t) => {

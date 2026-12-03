@@ -76,10 +76,10 @@ The API filters and sorts before taking the requested page. The response contain
 
 ## Task statistics
 
-`GET /tasks/stats` summarizes all stored tasks. It returns `total`, `completed`, `pending` (incomplete tasks), and `completionPercentage` (0 to 100, rounded to two decimal places). When there are no tasks, all values are zero.
+`GET /tasks/stats` summarizes all stored tasks. It returns `total`, `completed`, `pending` (incomplete tasks), `completionPercentage` (0 to 100, rounded to two decimal places), and `createdToday`. The `createdToday` count includes tasks created from midnight UTC on the current day up to, but excluding, the next midnight UTC. When there are no tasks, all values are zero.
 
 ```json
-{"total":3,"completed":1,"pending":2,"completionPercentage":33.33}
+{"total":3,"completed":1,"pending":2,"completionPercentage":33.33,"createdToday":2}
 ```
 
 ## Export tasks to PDF
