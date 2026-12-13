@@ -192,3 +192,5 @@ Errors return a JSON `error` message. Invalid input or malformed JSON returns
 
 The converter uses Marked for Markdown parsing and PDFKit for rendering. Fonts
 are bundled with the application, and conversion runs in the Node.js process.
+
+<!-- E2E: Garnet Runtime Review v0.2.1 record-state test (2026-12-13). Documentation-only change. -->
